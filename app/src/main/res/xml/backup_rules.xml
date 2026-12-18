@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+  Backup rules for «Ясный Берег».
+
+  The app stores highly sensitive medical/recovery data (diary entries, physiological
+  readings) encrypted with a device-bound AndroidKeyStore key. Restoring that data to
+  another device via cloud backup would render it undecryptable (the key never leaves
+  the hardware), and backing up plaintext preferences contradicts the offline-first
+  privacy promise. Therefore all cloud backups are disabled; only an explicit
+  device-to-device transfer is allowed, and even there the encrypted database and
+  private files dir are excluded.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="sharedpref" path="yasny_bereg_prefs.xml" />
+    <exclude domain="root" path=".vault_fallback_key" />
 </full-backup-content>

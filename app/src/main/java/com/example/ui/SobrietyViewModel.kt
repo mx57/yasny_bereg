@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -100,6 +101,20 @@ class SobrietyViewModel(
     private val _profile = MutableStateFlow(loadProfileFromPrefs())
     val profile: StateFlow<UserProfileState> = _profile.asStateFlow()
 
+    /**
+     * Time-derived counters (soberDays / remainingHoursToday / moneySavedRub) are
+     * computed from the wall clock inside UserProfileState, so re-emitting the profile
+     * every minute makes them tick over in the UI even without user interaction.
+     */
+    private fun startProfileTicker() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                _profile.value = _profile.value.copy()
+            }
+        }
+    }
+
     val diaryEntries: StateFlow<List<WellnessDiaryEntity>> = dao.observeDiaryEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -120,11 +135,16 @@ class SobrietyViewModel(
     private val _isAnalyzingRisk = MutableStateFlow(false)
     val isAnalyzingRisk: StateFlow<Boolean> = _isAnalyzingRisk.asStateFlow()
 
-    /** Re-emits the day of year so the daily motivation rotation refreshes around midnight. */
+    /**
+     * Ticks periodically so time-derived UI values (soberDays / remainingHoursToday /
+     * moneySavedRub, which are computed from the wall clock inside UserProfileState)
+     * refresh even when no other state changes. The emitted value is the current day of
+     * year, which additionally rotates the daily motivation bundle around midnight.
+     */
     private val dayOfYearFlow = flow {
         while (true) {
             emit(Calendar.getInstance().get(Calendar.DAY_OF_YEAR))
-            delay(30 * 60_000L)
+            delay(5 * 60_000L)
         }
     }
 
@@ -159,6 +179,7 @@ class SobrietyViewModel(
         NotificationHelper.restoreSavedSchedule(appContext)
         seedInitialDataIfNeeded()
         refreshRelapseAnalytics()
+        startProfileTicker()
     }
 
     private fun loadProfileFromPrefs(): UserProfileState {
@@ -377,26 +398,31 @@ class SobrietyViewModel(
         tookSupplements: Boolean
     ) {
         viewModelScope.launch {
-            val internalPhotoUri = photoUriString?.let { Uri.parse(it) }?.let { copyPhotoToInternalVault(it) }
-            val entry = WellnessDiaryEntity(
-                timestampMillis = System.currentTimeMillis(),
-                emotionalStateName = emotion.name,
-                cravingLevel = cravingLevel.coerceIn(0, 10),
-                sleepHours = sleepHours.coerceIn(0f, 16f),
-                encryptedSymptoms = CryptoVault.encrypt(symptomsPlain.trim()),
-                encryptedComment = CryptoVault.encrypt(commentPlain.trim()),
-                photoUriString = internalPhotoUri,
-                tookSupplements = tookSupplements
-            )
-            dao.insertDiaryEntry(entry)
+            try {
+                val internalPhotoUri = photoUriString?.let { Uri.parse(it) }?.let { copyPhotoToInternalVault(it) }
+                val entry = WellnessDiaryEntity(
+                    timestampMillis = System.currentTimeMillis(),
+                    emotionalStateName = emotion.name,
+                    cravingLevel = cravingLevel.coerceIn(0, 10),
+                    sleepHours = sleepHours.coerceIn(0f, 16f),
+                    encryptedSymptoms = CryptoVault.encrypt(symptomsPlain.trim()),
+                    encryptedComment = CryptoVault.encrypt(commentPlain.trim()),
+                    photoUriString = internalPhotoUri,
+                    tookSupplements = tookSupplements
+                )
+                dao.insertDiaryEntry(entry)
 
-            // Sync current emotion into profile so motivational messages adapt immediately
-            val updatedProf = _profile.value.copy(currentEmotion = emotion)
-            _profile.value = updatedProf
-            saveProfileToPrefs(updatedProf)
+                // Sync current emotion into profile so motivational messages adapt immediately
+                val updatedProf = _profile.value.copy(currentEmotion = emotion)
+                _profile.value = updatedProf
+                saveProfileToPrefs(updatedProf)
 
-            _statusToast.value = "Запись сохранена в офлайн-дневник. Оценка тяги — ваша заметка, не медицинский диагноз."
-            refreshRelapseAnalytics()
+                _statusToast.value = "Запись сохранена в офлайн-дневник. Оценка тяги — ваша заметка, не медицинский диагноз."
+                refreshRelapseAnalytics()
+            } catch (e: CryptoVault.EncryptionUnavailableException) {
+                // Fail closed: refuse to store unencrypted medical notes.
+                _statusToast.value = "Не удалось зашифровать запись на устройстве. Данные не сохранены — перезапустите приложение и повторите."
+            }
         }
     }
 
@@ -415,25 +441,29 @@ class SobrietyViewModel(
         notePlain: String
     ) {
         viewModelScope.launch {
-            val cleanBpm = if (heartRateBpm <= 0) 0 else heartRateBpm.coerceIn(40, 220)
-            // 0 means "not measured" and must stay 0 — the app never fabricates approximate values.
-            val cleanSys = if (systolicBp <= 0) 0 else systolicBp.coerceIn(70, 250)
-            val cleanDia = if (diastolicBp <= 0) 0 else diastolicBp.coerceIn(40, 150)
+            try {
+                val cleanBpm = if (heartRateBpm <= 0) 0 else heartRateBpm.coerceIn(40, 220)
+                // 0 means "not measured" and must stay 0 — the app never fabricates approximate values.
+                val cleanSys = if (systolicBp <= 0) 0 else systolicBp.coerceIn(70, 250)
+                val cleanDia = if (diastolicBp <= 0) 0 else diastolicBp.coerceIn(40, 150)
 
-            val entity = PhysiologicalReadingEntity(
-                timestampMillis = System.currentTimeMillis(),
-                heartRateBpm = cleanBpm,
-                systolicBp = cleanSys,
-                diastolicBp = cleanDia,
-                stressIndex = 0,
-                hrvRmssdMs = 0,
-                sourceDevice = sourceDevice,
-                isCriticalAlert = false,
-                encryptedNote = CryptoVault.encrypt(notePlain.trim())
-            )
-            dao.insertPhysiologicalReading(entity)
-            _statusToast.value = "Замер сохранён. Расчёт медицинского риска, HRV и стресса по нему не выполняется."
-            refreshRelapseAnalytics()
+                val entity = PhysiologicalReadingEntity(
+                    timestampMillis = System.currentTimeMillis(),
+                    heartRateBpm = cleanBpm,
+                    systolicBp = cleanSys,
+                    diastolicBp = cleanDia,
+                    stressIndex = 0,
+                    hrvRmssdMs = 0,
+                    sourceDevice = sourceDevice,
+                    isCriticalAlert = false,
+                    encryptedNote = CryptoVault.encrypt(notePlain.trim())
+                )
+                dao.insertPhysiologicalReading(entity)
+                _statusToast.value = "Замер сохранён. Расчёт медицинского риска, HRV и стресса по нему не выполняется."
+                refreshRelapseAnalytics()
+            } catch (e: CryptoVault.EncryptionUnavailableException) {
+                _statusToast.value = "Не удалось зашифровать замер на устройстве. Данные не сохранены."
+            }
         }
     }
 
@@ -445,21 +475,25 @@ class SobrietyViewModel(
             return
         }
         viewModelScope.launch {
-            dao.insertPhysiologicalReading(
-                PhysiologicalReadingEntity(
-                    timestampMillis = System.currentTimeMillis(),
-                    heartRateBpm = bpm.coerceIn(40, 220),
-                    systolicBp = 0,
-                    diastolicBp = 0,
-                    stressIndex = 0,
-                    hrvRmssdMs = w.currentHrvRmssdMs.coerceAtLeast(0),
-                    sourceDevice = "${w.connectedDeviceName ?: "Bluetooth-датчик"} (пульс)",
-                    isCriticalAlert = false,
-                    encryptedNote = CryptoVault.encrypt("Замер с носимого датчика. Давление не измерялось; стресс-индекс не рассчитывается.")
+            try {
+                dao.insertPhysiologicalReading(
+                    PhysiologicalReadingEntity(
+                        timestampMillis = System.currentTimeMillis(),
+                        heartRateBpm = bpm.coerceIn(40, 220),
+                        systolicBp = 0,
+                        diastolicBp = 0,
+                        stressIndex = 0,
+                        hrvRmssdMs = w.currentHrvRmssdMs.coerceAtLeast(0),
+                        sourceDevice = "${w.connectedDeviceName ?: "Bluetooth-датчик"} (пульс)",
+                        isCriticalAlert = false,
+                        encryptedNote = CryptoVault.encrypt("Замер с носимого датчика. Давление не измерялось; стресс-индекс не рассчитывается.")
+                    )
                 )
-            )
-            _statusToast.value = "Пульс ${bpm} уд/мин сохранён в журнал здоровья (давление не измерялось)"
-            refreshRelapseAnalytics()
+                _statusToast.value = "Пульс ${bpm} уд/мин сохранён в журнал здоровья (давление не измерялось)"
+                refreshRelapseAnalytics()
+            } catch (e: CryptoVault.EncryptionUnavailableException) {
+                _statusToast.value = "Не удалось зашифровать замер на устройстве. Данные не сохранены."
+            }
         }
     }
 
