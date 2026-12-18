@@ -72,6 +72,9 @@ import com.example.ui.theme.YasnyBeregTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Give CryptoVault access to the private files dir for its per-install
+        // fallback key (used only when AndroidKeyStore is unavailable).
+        com.example.security.CryptoVault.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             YasnyBeregAppRoot()

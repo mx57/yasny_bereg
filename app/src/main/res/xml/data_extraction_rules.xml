@@ -1,19 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+  Data extraction rules (API 31+) for «Ясный Берег».
+
+  Cloud backup: fully disabled — encrypted medical data depends on a device-bound
+  AndroidKeyStore master key and cannot be decrypted after a cloud restore;
+  preferences contain personal recovery information.
+
+  Device transfer: also excludes databases, internal files and preference storage so
+  no health data migrates off the source device automatically. Users who want to move
+  their records should use the in-app export ("Отчёт для врача") intentionally.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="." />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="." />
     </device-transfer>
-    -->
 </data-extraction-rules>
