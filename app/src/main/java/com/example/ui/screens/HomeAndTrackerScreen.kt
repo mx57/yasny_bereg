@@ -74,6 +74,7 @@ import com.example.R
 import com.example.data.AdaptedMotivationBundle
 import com.example.data.ExpandedRecoveryContent
 import com.example.data.MethodsAndScienceCatalog
+import com.example.data.PersonalPracticeAdvisor
 import com.example.data.RelapseRiskReport
 import com.example.data.local.EmotionalState
 import com.example.data.local.TherapyToneMode
@@ -82,6 +83,7 @@ import com.example.ui.StreakRecord
 import com.example.ui.UserProfileState
 import com.example.ui.screens.SosActionsCard
 import com.example.ui.screens.TrustedContact
+import com.example.ui.screens.PersonalPracticeCard
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
@@ -347,6 +349,21 @@ fun HomeAndTrackerScreen(
                     }
                 }
             }
+        }
+
+        // Персональные практики: подбор по текущему состоянию и времени суток
+        item {
+            val suggestions = remember(profile.currentEmotion, currentHour) {
+                PersonalPracticeAdvisor.suggest(
+                    emotion = profile.currentEmotion,
+                    hourOfDay = currentHour,
+                    cravingLevel = -1 // точной оценки тяги на главном экране нет — «неизвестно»
+                )
+            }
+            PersonalPracticeCard(
+                suggestions = suggestions,
+                onOpenMethods = { onNavigateToTab(AppTab.METHODS) }
+            )
         }
 
         // SOS: звонок 112, доверенные контакты, таймер «переждать волну»

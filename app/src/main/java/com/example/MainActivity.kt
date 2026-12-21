@@ -591,6 +591,9 @@ fun YasnyBeregAppRoot() {
                                 emo, craving, sleep, symp, comm, photo, supps, onSaved
                             )
                         },
+                        onUpdateDiaryEntry = { id, emo, craving, sleep, symp, comm ->
+                            viewModel.updateDiaryEntry(id, emo, craving, sleep, symp, comm)
+                        },
                         onDeleteDiaryEntry = { viewModel.deleteDiaryEntry(it) },
                         onAddCommunityPost = { name, age, tag, msg ->
                             viewModel.addCommunitySupportPost(name, age, tag, msg)

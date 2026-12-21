@@ -16,6 +16,9 @@ interface SobrietyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiaryEntry(entry: WellnessDiaryEntity): Long
 
+    @Update
+    suspend fun updateDiaryEntry(entry: WellnessDiaryEntity)
+
     @Query("DELETE FROM wellness_diary_entries WHERE id = :id")
     suspend fun deleteDiaryEntry(id: Long)
 

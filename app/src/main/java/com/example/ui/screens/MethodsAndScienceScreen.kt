@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
@@ -117,6 +119,9 @@ fun MethodsAndScienceScreen(
     onBackToHome: () -> Unit
 ) {
     BackHandler(onBack = onBackToHome)
+
+    // Один TTS-движок на экран: озвучка практик системным синтезатором офлайн
+    val practiceSpeaker = com.example.audio.rememberPracticeSpeaker()
 
     var selectedSection by remember { mutableStateOf(MethodsSection.ALL) }
     var selectedTrainerTab by remember { mutableStateOf(InteractiveTrainerTab.GROUNDING_54321) }
@@ -854,6 +859,7 @@ fun MethodsAndScienceScreen(
                 TherapyTechniqueCard(
                     tech = tech,
                     initiallyExpanded = idx == 0,
+                    speaker = practiceSpeaker,
                     onMarkCompleted = { onRecordMeditationCompleted(tech.title) }
                 )
             }
@@ -1229,9 +1235,11 @@ private fun EducationalMaterialCard(
 private fun TherapyTechniqueCard(
     tech: TherapyTechnique,
     initiallyExpanded: Boolean,
+    speaker: com.example.audio.PracticeSpeaker,
     onMarkCompleted: () -> Unit
 ) {
     var expanded by remember(tech.id) { mutableStateOf(initiallyExpanded) }
+    var isSpeaking by remember(tech.id) { mutableStateOf(false) }
     val containerColor = if (tech.isToughDemotivation) {
         MaterialTheme.colorScheme.errorContainer
     } else {
@@ -1331,9 +1339,41 @@ private fun TherapyTechniqueCard(
                         color = contentColor.copy(alpha = 0.88f)
                     )
                     if (!tech.isToughDemotivation) {
+                        if (speaker.hasEngine) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    if (isSpeaking) {
+                                        speaker.stop()
+                                        isSpeaking = false
+                                    } else {
+                                        val steps = tech.stepByStepGuide
+                                            .mapIndexed { i, s -> "Шаг ${i + 1}. $s." }
+                                            .joinToString(" ")
+                                        speaker.speak("${tech.title}. ${tech.summary}. $steps")
+                                        isSpeaking = true
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("listen_practice_${tech.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isSpeaking) "Остановить озвучку" else "Слушать практику (офлайн)")
+                            }
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
-                            onClick = onMarkCompleted,
+                            onClick = {
+                                speaker.stop()
+                                isSpeaking = false
+                                onMarkCompleted()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)

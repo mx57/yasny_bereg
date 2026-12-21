@@ -531,7 +531,15 @@ fun HealthAndDoctorExportScreen(
             }
         }
 
-        // 4. Vitals & Stress History List
+        // 4. Trends: динамика тяги, сна, пульса и давления за 7/30/90 дней
+        item {
+            TrendChartsCard(
+                diaryEntries = diaryEntries,
+                vitalsReadings = vitalsReadings
+            )
+        }
+
+        // 5. Vitals & Stress History List
         item {
             Text(
                 text = "Журнал замеров пульса и давления (${vitalsReadings.size})",

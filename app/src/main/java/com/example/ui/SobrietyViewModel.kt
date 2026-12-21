@@ -217,6 +217,14 @@ class SobrietyViewModel(
                 put(JSONObject().put("start", it.startMillis).put("end", it.endMillis).put("days", it.days))
             }
         }.toString()).apply()
+        // Новая серия — вехи 7/30/90/180/365 должны поздравиться заново
+        prefs.edit()
+            .putBoolean("milestone_7_celebrated", false)
+            .putBoolean("milestone_30_celebrated", false)
+            .putBoolean("milestone_90_celebrated", false)
+            .putBoolean("milestone_180_celebrated", false)
+            .putBoolean("milestone_365_celebrated", false)
+            .apply()
         _profile.value = current.copy(sobrietyStartMillis = lastDrinkMillis)
         saveProfileToPrefs(_profile.value)
         _statusToast.value = if (days > 0) {
@@ -366,6 +374,38 @@ class SobrietyViewModel(
         seedInitialDataIfNeeded()
         refreshRelapseAnalytics()
         startProfileTicker()
+        celebrateMilestonesIfNeeded()
+    }
+
+    /**
+     * Вехи 7/30/90/180/365 дней (аудит, этап 2): поздравление приходит один раз
+     * на серию при первом открытии приложения в день вехи или позже. Не —
+     * фоновый трекинг: без запуска приложения уведомления не будет.
+     */
+    private fun celebrateMilestonesIfNeeded() {
+        val days = _profile.value.soberDays
+        val messages = mapOf(
+            7 to "7 дней трезвости: первая неделя — самая трудная, она позади. Организм уже начинает восстанавливаться.",
+            30 to "30 дней трезвости: месяц — серьёзная веха. Сон и самочувствие обычно заметно стабильнее.",
+            90 to "90 дней трезвости: три месяца — период, когда новые привычки закрепляются. Держитесь.",
+            180 to "Полгода трезвости: 180 дней. Вы прошли путь, который многим кажется невозможным.",
+            365 to "Год трезвости: 365 дней. Это большая работа и большая победа — бережно относитесь к себе и дальше."
+        )
+        messages.forEach { (milestone, text) ->
+            val flag = "milestone_${milestone}_celebrated"
+            if (days >= milestone && !prefs.getBoolean(flag, false)) {
+                val sent = NotificationHelper.sendNotificationNow(
+                    context = appContext,
+                    title = "Веха: $milestone дн. трезвости",
+                    body = text
+                )
+                if (sent) {
+                    prefs.edit().putBoolean(flag, true).apply()
+                } else {
+                    // Разрешения нет — не помечаем, чтобы поздравить, когда появится
+                }
+            }
+        }
     }
 
     private fun loadProfileFromPrefs(): UserProfileState {
@@ -632,6 +672,51 @@ class SobrietyViewModel(
                     onSuccess = { _statusToast.value = "Запись удалена из дневника" },
                     onFailure = { _statusToast.value = "Не удалось удалить запись (${it.javaClass.simpleName}). Попробуйте ещё раз." }
                 )
+        }
+    }
+
+    /**
+     * Правка записи дневника (аудит, этап 2): тексты передаются уже
+     * расшифрованными и шифруются заново; при ошибке шифрования запись
+     * не перезаписывается.
+     */
+    fun updateDiaryEntry(
+        entryId: Long,
+        emotion: EmotionalState,
+        cravingLevel: Int,
+        sleepHours: Float,
+        symptomsPlain: String,
+        commentPlain: String,
+        onSaved: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = runCatching {
+                val existing = diaryEntries.value.firstOrNull { it.id == entryId }
+                    ?: throw IllegalStateException("Запись не найдена")
+                dao.updateDiaryEntry(
+                    existing.copy(
+                        emotionalStateName = emotion.name,
+                        cravingLevel = cravingLevel.coerceIn(0, 10),
+                        sleepHours = sleepHours.coerceIn(0f, 16f),
+                        encryptedSymptoms = CryptoVault.encrypt(symptomsPlain.trim()),
+                        encryptedComment = CryptoVault.encrypt(commentPlain.trim())
+                    )
+                )
+            }
+            result.fold(
+                onSuccess = {
+                    _statusToast.value = "Изменения сохранены и зашифрованы"
+                    onSaved(true)
+                },
+                onFailure = {
+                    _statusToast.value = if (it is CryptoVault.EncryptionUnavailableException) {
+                        "Не удалось зашифровать запись — изменения не сохранены, исходная запись на месте."
+                    } else {
+                        "Не удалось изменить запись (${it.javaClass.simpleName}). Попробуйте ещё раз."
+                    }
+                    onSaved(false)
+                }
+            )
         }
     }
 

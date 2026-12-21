@@ -23,11 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -40,8 +43,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,6 +83,7 @@ fun DiaryAndCommunityScreen(
     diaryEntries: List<WellnessDiaryEntity>,
     communityPosts: List<CommunityPostEntity>,
     onAddDiaryEntry: (EmotionalState, Int, Float, String, String, String?, Boolean, (Boolean) -> Unit) -> Unit,
+    onUpdateDiaryEntry: (Long, EmotionalState, Int, Float, String, String) -> Unit,
     onDeleteDiaryEntry: (Long) -> Unit,
     onAddCommunityPost: (String, Int, String, String) -> Unit,
     onToggleSupportPost: (CommunityPostEntity) -> Unit,
@@ -108,6 +114,10 @@ fun DiaryAndCommunityScreen(
     var authorNameInput by remember { mutableStateOf(profile.userName) }
     var authorAgeInput by remember { mutableStateOf("62") }
     var postMessageInput by remember { mutableStateOf("") }
+
+    // Поиск по дневнику (аудит, этап 2): по расшифрованным текстам и состоянию
+    var diarySearchQuery by remember { mutableStateOf("") }
+    var editingEntryId by remember { mutableStateOf<Long?>(null) }
 
     val dateFormatter = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.forLanguageTag("ru")) }
 
@@ -151,6 +161,27 @@ fun DiaryAndCommunityScreen(
         }
 
         if (activeSubTab == DiarySubTab.DIARY) {
+            item {
+                OutlinedTextField(
+                    value = diarySearchQuery,
+                    onValueChange = { diarySearchQuery = it },
+                    label = { Text("Поиск по дневнику (текст, состояние, дата)") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (diarySearchQuery.isNotBlank()) {
+                            IconButton(onClick = { diarySearchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Очистить поиск")
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("diary_search_input"),
+                    singleLine = true
+                )
+            }
             item {
                 ElevatedCard(
                     modifier = Modifier
@@ -322,7 +353,30 @@ fun DiaryAndCommunityScreen(
                 }
             }
 
-            items(diaryEntries, key = { it.id }) { entry ->
+            val visibleEntries = if (diarySearchQuery.isBlank()) {
+                diaryEntries
+            } else {
+                val q = diarySearchQuery.trim().lowercase()
+                diaryEntries.filter { entry ->
+                    val emotion = runCatching { EmotionalState.valueOf(entry.emotionalStateName) }
+                        .getOrDefault(EmotionalState.CALM)
+                    CryptoVault.readableText(entry.encryptedSymptoms).lowercase().contains(q) ||
+                        CryptoVault.readableText(entry.encryptedComment).lowercase().contains(q) ||
+                        emotion.titleRu.lowercase().contains(q) ||
+                        dateFormatter.format(Date(entry.timestampMillis)).contains(q)
+                }
+            }
+            if (diarySearchQuery.isNotBlank() && visibleEntries.isEmpty()) {
+                item {
+                    Text(
+                        text = "По запросу ничего не найдено. Попробуйте другое слово или часть даты.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("diary_search_empty")
+                    )
+                }
+            }
+            items(visibleEntries, key = { it.id }) { entry ->
                 val emotion = runCatching { EmotionalState.valueOf(entry.emotionalStateName) }
                     .getOrDefault(EmotionalState.CALM)
                 val decryptedSymptoms = remember(entry.encryptedSymptoms) {
@@ -355,6 +409,13 @@ fun DiaryAndCommunityScreen(
                                 Text(
                                     text = "${emotion.titleRu} • Тяга: ${entry.cravingLevel}/10 • Сон: ${entry.sleepHours} ч",
                                     style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            IconButton(onClick = { editingEntryId = entry.id }) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Изменить запись",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = { onDeleteDiaryEntry(entry.id) }) {
@@ -541,6 +602,90 @@ fun DiaryAndCommunityScreen(
 
         item {
             Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+
+    // Правка записи дневника: форма предзаполнена расшифрованными значениями
+    editingEntryId?.let { editId ->
+        val entryToEdit = diaryEntries.firstOrNull { it.id == editId }
+        if (entryToEdit != null) {
+            var editEmotion by remember(editId) {
+                mutableStateOf(
+                    runCatching { EmotionalState.valueOf(entryToEdit.emotionalStateName) }
+                        .getOrDefault(EmotionalState.CALM)
+                )
+            }
+            var editCraving by remember(editId) { mutableFloatStateOf(entryToEdit.cravingLevel.toFloat()) }
+            var editSleep by remember(editId) { mutableFloatStateOf(entryToEdit.sleepHours) }
+            var editSymptoms by remember(editId) {
+                mutableStateOf(CryptoVault.readableText(entryToEdit.encryptedSymptoms))
+            }
+            var editComment by remember(editId) {
+                mutableStateOf(CryptoVault.readableText(entryToEdit.encryptedComment))
+            }
+            AlertDialog(
+                onDismissRequest = { editingEntryId = null },
+                title = { Text("Изменить запись от ${dateFormatter.format(Date(entryToEdit.timestampMillis))}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EmotionalState.entries.forEach { emo ->
+                                FilterChip(
+                                    selected = editEmotion == emo,
+                                    onClick = { editEmotion = emo },
+                                    label = { Text(emo.titleRu, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+                        Text("Тяга: ${editCraving.roundToInt()} из 10", style = MaterialTheme.typography.labelLarge)
+                        Slider(
+                            value = editCraving,
+                            onValueChange = { editCraving = it },
+                            valueRange = 0f..10f,
+                            steps = 9
+                        )
+                        Text("Сон: ${String.format(Locale.US, "%.1f", editSleep)} ч", style = MaterialTheme.typography.labelLarge)
+                        Slider(
+                            value = editSleep,
+                            onValueChange = { editSleep = it },
+                            valueRange = 2f..12f,
+                            steps = 19
+                        )
+                        OutlinedTextField(
+                            value = editSymptoms,
+                            onValueChange = { editSymptoms = it },
+                            label = { Text("Физическое самочувствие") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2
+                        )
+                        OutlinedTextField(
+                            value = editComment,
+                            onValueChange = { editComment = it },
+                            label = { Text("Личный комментарий") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onUpdateDiaryEntry(
+                                editId,
+                                editEmotion,
+                                editCraving.roundToInt(),
+                                editSleep,
+                                editSymptoms,
+                                editComment
+                            )
+                            editingEntryId = null
+                        }
+                    ) { Text("Сохранить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingEntryId = null }) { Text("Отмена") }
+                }
+            )
         }
     }
 }
