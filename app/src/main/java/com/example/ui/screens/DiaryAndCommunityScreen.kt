@@ -68,7 +68,7 @@ import kotlin.math.roundToInt
 
 private enum class DiarySubTab(val titleRu: String) {
     DIARY("Дневник самочувствия (AES-256)"),
-    COMMUNITY("Сообщество поддержки")
+    COMMUNITY("Личная лента")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -77,7 +77,7 @@ fun DiaryAndCommunityScreen(
     profile: UserProfileState,
     diaryEntries: List<WellnessDiaryEntity>,
     communityPosts: List<CommunityPostEntity>,
-    onAddDiaryEntry: (EmotionalState, Int, Float, String, String, String?, Boolean) -> Unit,
+    onAddDiaryEntry: (EmotionalState, Int, Float, String, String, String?, Boolean, (Boolean) -> Unit) -> Unit,
     onDeleteDiaryEntry: (Long) -> Unit,
     onAddCommunityPost: (String, Int, String, String) -> Unit,
     onToggleSupportPost: (CommunityPostEntity) -> Unit,
@@ -144,7 +144,7 @@ fun DiaryAndCommunityScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = if (tab == DiarySubTab.DIARY) "Дневник" else "Сообщество")
+                        Text(text = if (tab == DiarySubTab.DIARY) "Дневник" else "Личная лента")
                     }
                 }
             }
@@ -287,6 +287,9 @@ fun DiaryAndCommunityScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = {
+                                // Форма очищается только после фактического сохранения
+                                // (колбэк onSuccess) — при сбое шифрования или БД
+                                // введённый текст не теряется (аудит, этап 0).
                                 onAddDiaryEntry(
                                     selectedEmotion,
                                     cravingSlider.roundToInt(),
@@ -295,10 +298,13 @@ fun DiaryAndCommunityScreen(
                                     commentText.ifBlank { "Трезвый день зафиксирован в дневнике." },
                                     selectedPhotoUri?.toString(),
                                     profile.checkedSupplementIds.isNotEmpty()
-                                )
-                                symptomsText = ""
-                                commentText = ""
-                                selectedPhotoUri = null
+                                ) { saved ->
+                                    if (saved) {
+                                        symptomsText = ""
+                                        commentText = ""
+                                        selectedPhotoUri = null
+                                    }
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -320,10 +326,10 @@ fun DiaryAndCommunityScreen(
                 val emotion = runCatching { EmotionalState.valueOf(entry.emotionalStateName) }
                     .getOrDefault(EmotionalState.CALM)
                 val decryptedSymptoms = remember(entry.encryptedSymptoms) {
-                    CryptoVault.decrypt(entry.encryptedSymptoms)
+                    CryptoVault.readableText(entry.encryptedSymptoms)
                 }
                 val decryptedComment = remember(entry.encryptedComment) {
-                    CryptoVault.decrypt(entry.encryptedComment)
+                    CryptoVault.readableText(entry.encryptedComment)
                 }
 
                 ElevatedCard(
@@ -406,11 +412,11 @@ fun DiaryAndCommunityScreen(
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Text(
-                            text = "Круг взаимной поддержки трезвости",
+                            text = "Личная лента поддержки",
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "Поделитесь своим опытом или словами ободрения. Ваши отклики работают даже в оффлайн-режиме.",
+                            text = "Поделитесь своим опытом или словами ободрения. Лента хранится только на этом устройстве и не публикуется в сеть — это не настоящий форум.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -461,7 +467,7 @@ fun DiaryAndCommunityScreen(
                         ) {
                             Icon(imageVector = Icons.Default.Send, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Опубликовать в сообществе")
+                            Text("Сохранить в личную ленту")
                         }
                     }
                 }

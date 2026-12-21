@@ -59,6 +59,7 @@ import com.example.data.local.WellnessDiaryEntity
 import com.example.export.DoctorReportExporter
 import com.example.security.CryptoVault
 import com.example.sensors.WearableTelemetryState
+import com.example.ui.SobrietyViewModel
 import com.example.ui.UserProfileState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,7 +76,7 @@ fun HealthAndDoctorExportScreen(
     onStopBleScan: () -> Unit,
     onConnectBleDevice: (String) -> Unit,
     onSaveBleReading: () -> Unit,
-    onAddManualVitals: (Int, Int, Int, String, String) -> Unit,
+    onAddManualVitals: (Int?, Int?, Int?, String, String) -> Unit,
     onBackToHome: () -> Unit
 ) {
     BackHandler(onBack = onBackToHome)
@@ -93,7 +94,7 @@ fun HealthAndDoctorExportScreen(
     var sysInput by remember { mutableStateOf("") }
     var diaInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
-    var showVitalsInputError by remember { mutableStateOf(false) }
+    var vitalsInputError by remember { mutableStateOf<String?>(null) }
 
     // Interactive Tap-to-Measure Pulse Counter State (for users without a BLE belt nearby)
     val tapTimestamps = remember { mutableStateListOf<Long>() }
@@ -373,9 +374,9 @@ fun HealthAndDoctorExportScreen(
                         singleLine = true
                     )
 
-                    if (showVitalsInputError) {
+                    if (vitalsInputError != null) {
                         Text(
-                            "Введите все три фактически измеренных значения; примерные значения приложение не подставляет.",
+                            vitalsInputError ?: "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -387,7 +388,9 @@ fun HealthAndDoctorExportScreen(
                             val bpm = bpmInput.toIntOrNull()
                             val sys = sysInput.toIntOrNull()
                             val dia = diaInput.toIntOrNull()
-                            if (bpm != null && sys != null && dia != null) {
+                            val error = SobrietyViewModel.validateManualVitals(bpm, sys, dia)
+                            vitalsInputError = error
+                            if (error == null) {
                                 onAddManualVitals(
                                     bpm,
                                     sys,
@@ -395,10 +398,13 @@ fun HealthAndDoctorExportScreen(
                                     if (measuredTapBpm != null) "Ручной подсчёт пульса / тонометр" else "Ручной ввод / тонометр",
                                     noteInput
                                 )
+                                // Очищаем форму только после успешной валидации,
+                                // чтобы ошибка не стирала введённое (аудит, этап 0).
+                                bpmInput = ""
+                                sysInput = ""
+                                diaInput = ""
                                 noteInput = ""
-                                showVitalsInputError = false
-                            } else {
-                                showVitalsInputError = true
+                                measuredTapBpm = null
                             }
                         },
                         modifier = Modifier
@@ -528,14 +534,14 @@ fun HealthAndDoctorExportScreen(
         // 4. Vitals & Stress History List
         item {
             Text(
-                text = "Журнал физиологических замеров стресса (${vitalsReadings.size})",
+                text = "Журнал замеров пульса и давления (${vitalsReadings.size})",
                 style = MaterialTheme.typography.titleLarge
             )
         }
 
         items(vitalsReadings, key = { it.id }) { reading ->
             val decryptedNote = remember(reading.encryptedNote) {
-                CryptoVault.decrypt(reading.encryptedNote)
+                CryptoVault.readableText(reading.encryptedNote)
             }
             ElevatedCard(
                 modifier = Modifier
@@ -563,12 +569,18 @@ fun HealthAndDoctorExportScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Пульс: ${reading.heartRateBpm} уд/мин • АД: ${reading.systolicBp}/${reading.diastolicBp} мм рт. ст.",
+                        text = (if (reading.heartRateBpm > 0) "Пульс: ${reading.heartRateBpm} уд/мин" else "Пульс: не измерен") + " • " +
+                            (if (reading.systolicBp > 0 && reading.diastolicBp > 0) {
+                                "АД: ${reading.systolicBp}/${reading.diastolicBp} мм рт. ст."
+                            } else {
+                                "АД: не измерено"
+                            }),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Индекс стресса: ${reading.stressIndex}% • Вариабельность (RMSSD): ${reading.hrvRmssdMs} мс",
+                        text = "Вариабельность (RMSSD): " +
+                            (if (reading.hrvRmssdMs > 0) "${reading.hrvRmssdMs} мс" else "не измерено"),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (decryptedNote.isNotBlank()) {

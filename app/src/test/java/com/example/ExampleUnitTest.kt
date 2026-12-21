@@ -149,7 +149,18 @@ class ExampleUnitTest {
     fun `crypto vault encrypts and decrypts medical diary notes`() {
         val original = "Пульс 68 уд/мин, сон крепкий, тяги к алкоголю нет"
         val encrypted = CryptoVault.encrypt(original)
-        val decrypted = CryptoVault.decrypt(encrypted)
-        assertEquals(original, decrypted)
+        // Payload несёт префикс версии ключевого формата (аудит, этап 0)
+        assertTrue(encrypted.startsWith("v1:"))
+        val decrypted = CryptoVault.decryptTyped(encrypted)
+        assertTrue(decrypted is CryptoVault.VaultReadResult.Decrypted)
+        assertEquals(original, (decrypted as CryptoVault.VaultReadResult.Decrypted).plainText)
+        // Испорченный шифротекст типизирован как нечитаемый, а не показан как текст
+        val corrupted = encrypted.dropLast(4) + "AAAA"
+        assertEquals(CryptoVault.VaultReadResult.NotDecryptable, CryptoVault.decryptTyped(corrupted))
+        // Историческая открытая строка читается как легаси-plaintext
+        assertEquals(
+            CryptoVault.VaultReadResult.LegacyPlaintext("старая запись"),
+            CryptoVault.decryptTyped("старая запись")
+        )
     }
 }

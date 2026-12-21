@@ -271,9 +271,9 @@ fun YasnyBeregAppRoot() {
                         profile = profile,
                         diaryEntries = diaryEntries,
                         communityPosts = communityPosts,
-                        onAddDiaryEntry = { emo, craving, sleep, symp, comm, photo, supps ->
+                        onAddDiaryEntry = { emo, craving, sleep, symp, comm, photo, supps, onSaved ->
                             viewModel.addWellnessDiaryEntry(
-                                emo, craving, sleep, symp, comm, photo, supps
+                                emo, craving, sleep, symp, comm, photo, supps, onSaved
                             )
                         },
                         onDeleteDiaryEntry = { viewModel.deleteDiaryEntry(it) },

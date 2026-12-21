@@ -23,6 +23,10 @@ import javax.crypto.spec.SecretKeySpec
  *  - Encryption NEVER silently degrades to plaintext: if a payload cannot be encrypted
  *    an [EncryptionUnavailableException] is thrown so callers can surface the problem
  *    instead of persisting sensitive data unencrypted (fail closed).
+ *  - Decryption returns a typed [VaultReadResult]: UI shows «Не удалось расшифровать
+ *    запись» instead of leaking ciphertext to the screen (audit, stage 0).
+ *  - Payloads carry a key-format version prefix («v1:…») so a future key migration can
+ *    tell formats apart; rows written before the prefix exist are read as legacy v1.
  *  - A software fallback key (randomly generated once per install and stored in the
  *    app's private files dir) is used only when AndroidKeyStore is unavailable — e.g.
  *    local JVM unit tests or a broken OEM keystore. It replaces the previous
@@ -34,7 +38,24 @@ object CryptoVault {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_LENGTH = 128
     private const val IV_SEPARATOR = ":"
+    private const val KEY_VERSION_PREFIX = "v1"
     private const val FALLBACK_KEY_FILE = ".vault_fallback_key"
+
+    /** Thrown when data cannot be safely encrypted; callers must not store plaintext. */
+    class EncryptionUnavailableException(cause: Throwable?) :
+        Exception("Unable to encrypt personal data with a secure key", cause)
+
+    /** Typed result of reading a stored value: never leak ciphertext to the UI. */
+    sealed interface VaultReadResult {
+        /** Успешно расшифровано. */
+        data class Decrypted(val plainText: String) : VaultReadResult
+
+        /** Историческая строка, сохранённая до появления шифрования. */
+        data class LegacyPlaintext(val text: String) : VaultReadResult
+
+        /** Расшифровать не удалось (ключ недоступен или данные повреждены). */
+        data object NotDecryptable : VaultReadResult
+    }
 
     /**
      * Diagnostics without android.util.Log: JVM unit tests have no Android
@@ -45,9 +66,8 @@ object CryptoVault {
         println("CryptoVault: $message" + (cause?.let { " ($it)" } ?: ""))
     }
 
-    /** Thrown when data cannot be safely encrypted; callers must not store plaintext. */
-    class EncryptionUnavailableException(cause: Throwable?) :
-        Exception("Unable to encrypt personal data with a secure key", cause)
+    @Volatile
+    private var cachedKeystoreKey: SecretKey? = null
 
     @Volatile
     private var cachedFallbackKey: SecretKey? = null
@@ -61,11 +81,14 @@ object CryptoVault {
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
+        // Ключ кэшируется в памяти: обращение к AndroidKeyStore на каждый вызов
+        // шифрования — лишняя работа binder/keystore (аудит, этап 0).
+        cachedKeystoreKey?.let { return it }
         return try {
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
             if (existing != null) {
-                existing.secretKey
+                existing.secretKey.also { cachedKeystoreKey = it }
             } else {
                 val keyGenerator = KeyGenerator.getInstance(
                     KeyProperties.KEY_ALGORITHM_AES,
@@ -80,12 +103,13 @@ object CryptoVault {
                     .setKeySize(256)
                     .build()
                 keyGenerator.init(spec)
-                keyGenerator.generateKey()
+                keyGenerator.generateKey().also { cachedKeystoreKey = it }
             }
         } catch (e: Exception) {
             // AndroidKeyStore missing/broken (JVM tests, rare OEM issues): use the
             // per-install random fallback key rather than a hard-coded constant.
             logWarn("AndroidKeyStore unavailable, using per-install fallback key", e)
+            cachedKeystoreKey = null
             getOrCreateFallbackKey()
         }
     }
@@ -126,11 +150,13 @@ object CryptoVault {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
             val iv = cipher.iv
             val encryptedBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
-            // java.util.Base64 вместо android.util.Base64: одинаковое представление,
+            // java.util.Base64: то же представление, что давал android.util.Base64,
             // но работает и в чистой JVM (юнит-тесты без Robolectric).
             val ivBase64 = Base64.getEncoder().encodeToString(iv)
             val dataBase64 = Base64.getEncoder().encodeToString(encryptedBytes)
-            "$ivBase64$IV_SEPARATOR$dataBase64"
+            // Префикс версии формата ключа: будущая смена алгоритма/ключа останется
+            // различимой при чтении старых записей (аудит, этап 0).
+            "$KEY_VERSION_PREFIX$IV_SEPARATOR$ivBase64$IV_SEPARATOR$dataBase64"
         } catch (e: EncryptionUnavailableException) {
             throw e
         } catch (e: Exception) {
@@ -139,25 +165,46 @@ object CryptoVault {
         }
     }
 
-    fun decrypt(cipherPayload: String): String {
-        if (cipherPayload.isBlank()) return ""
-        if (!cipherPayload.contains(IV_SEPARATOR)) {
-            // Legacy rows written before the vault existed may still be plaintext;
-            // return them unchanged so historical entries remain readable.
-            return cipherPayload
+    /**
+     * Typed read: distinguishes decrypted text, pre-encryption legacy rows and
+     * unreadable ciphertext so the UI never renders raw base64 payload.
+     */
+    fun decryptTyped(cipherPayload: String): VaultReadResult {
+        if (cipherPayload.isBlank()) return VaultReadResult.LegacyPlaintext("")
+        val parts = cipherPayload.split(IV_SEPARATOR, limit = 3)
+        val (ivPart, dataPart) = when {
+            // Новый формат: «v1:iv:data»
+            parts.size == 3 && parts[0] == KEY_VERSION_PREFIX -> parts[1] to parts[2]
+            // Устаревший формат без версии: «iv:data»
+            parts.size == 2 && looksLikeBase64(parts[0]) -> parts[0] to parts[1]
+            // Строка вообще не похожа на шифротекст — историческая открытая запись
+            else -> return VaultReadResult.LegacyPlaintext(cipherPayload)
         }
         return try {
-            val parts = cipherPayload.split(IV_SEPARATOR, limit = 2)
-            val iv = Base64.getDecoder().decode(parts[0])
-            val cipherBytes = Base64.getDecoder().decode(parts[1])
+            val iv = Base64.getDecoder().decode(ivPart)
+            val cipherBytes = Base64.getDecoder().decode(dataPart)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val spec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), spec)
             val decrypted = cipher.doFinal(cipherBytes)
-            String(decrypted, StandardCharsets.UTF_8)
+            VaultReadResult.Decrypted(String(decrypted, StandardCharsets.UTF_8))
         } catch (_: Exception) {
-            // Fail open for reads: show the stored payload rather than crashing the UI.
-            cipherPayload
+            VaultReadResult.NotDecryptable
         }
     }
+
+    private fun looksLikeBase64(candidate: String): Boolean =
+        candidate.isNotEmpty() && candidate.length % 4 == 0 &&
+            candidate.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+
+    /**
+     * Convenience для UI: как decryptTyped, но NotDecryptable заменяется
+     * понятной заглушкой вместо шифротекста.
+     */
+    fun readableText(cipherPayload: String, failureText: String = "Не удалось расшифровать запись"): String =
+        when (val r = decryptTyped(cipherPayload)) {
+            is VaultReadResult.Decrypted -> r.plainText
+            is VaultReadResult.LegacyPlaintext -> r.text
+            VaultReadResult.NotDecryptable -> failureText
+        }
 }

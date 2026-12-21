@@ -26,6 +26,14 @@ object DoctorReportExporter {
         .replace("\"", "&quot;")
         .replace("'", "&#39;")
 
+    /**
+     * Экранирование поля по RFC 4180: точка с запятой внутри текста больше не
+     * молча заменяется на запятую (аудит: CSV). Поле в кавычках, внутренние
+     * кавычки удваиваются; переносы строк остаются внутри кавычек — валидный CSV.
+     */
+    private fun escapeCsvField(value: String): String =
+        "\"" + value.replace("\"", "\"\"") + "\""
+
     fun buildDoctorClinicalHtmlReport(
         patientNameOrAlias: String,
         soberDays: Int,
@@ -42,15 +50,16 @@ object DoctorReportExporter {
         } else "—"
         val vitalsRows = vitalsReadings.take(100).joinToString("\n") { reading ->
             val dateStr = escapeHtml(dateFormatter.format(Date(reading.timestampMillis)))
-            val note = escapeHtml(CryptoVault.decrypt(reading.encryptedNote))
+            val note = escapeHtml(CryptoVault.readableText(reading.encryptedNote, "[не удалось расшифровать]"))
             val bloodPressure = if (reading.systolicBp > 0 && reading.diastolicBp > 0) {
                 "${reading.systolicBp}/${reading.diastolicBp}"
             } else "не записано"
+            val heartRate = if (reading.heartRateBpm > 0) "${reading.heartRateBpm} уд/мин" else "не записано"
             val hrv = if (reading.hrvRmssdMs > 0) "${reading.hrvRmssdMs} мс (если переданы RR-интервалы)" else "не записано"
             """
             <tr>
                 <td>$dateStr</td>
-                <td>${reading.heartRateBpm} уд/мин</td>
+                <td>$heartRate</td>
                 <td>$bloodPressure</td>
                 <td>$hrv</td>
                 <td>${escapeHtml(reading.sourceDevice)}</td>
@@ -61,8 +70,8 @@ object DoctorReportExporter {
         val diaryRows = diaryEntries.take(100).joinToString("\n") { entry ->
             val dateStr = escapeHtml(dateFormatter.format(Date(entry.timestampMillis)))
             val emotion = escapeHtml(runCatching { EmotionalState.valueOf(entry.emotionalStateName).titleRu }.getOrDefault(entry.emotionalStateName))
-            val symptoms = escapeHtml(CryptoVault.decrypt(entry.encryptedSymptoms))
-            val comment = escapeHtml(CryptoVault.decrypt(entry.encryptedComment))
+            val symptoms = escapeHtml(CryptoVault.readableText(entry.encryptedSymptoms, "[не удалось расшифровать]"))
+            val comment = escapeHtml(CryptoVault.readableText(entry.encryptedComment, "[не удалось расшифровать]"))
             val hasPhoto = if (!entry.photoUriString.isNullOrBlank()) "Есть вложение" else "—"
             """
             <tr>
@@ -136,16 +145,16 @@ object DoctorReportExporter {
         diaryEntries.forEach { entry ->
             val date = dateFormatter.format(Date(entry.timestampMillis))
             val emotion = runCatching { EmotionalState.valueOf(entry.emotionalStateName).titleRu }.getOrDefault(entry.emotionalStateName)
-            val symptoms = CryptoVault.decrypt(entry.encryptedSymptoms).replace(";", ",")
-            val comment = CryptoVault.decrypt(entry.encryptedComment).replace(";", ",")
-            output.appendLine("ДНЕВНИК;$date;$emotion;Тяга ${entry.cravingLevel}/10;Сон ${entry.sleepHours}ч;—;$symptoms;$comment")
+            val symptoms = escapeCsvField(CryptoVault.readableText(entry.encryptedSymptoms, "[не удалось расшифровать]"))
+            val comment = escapeCsvField(CryptoVault.readableText(entry.encryptedComment, "[не удалось расшифровать]"))
+            output.appendLine("ДНЕВНИК;$date;${escapeCsvField(emotion)};Тяга ${entry.cravingLevel}/10;Сон ${entry.sleepHours}ч;—;$symptoms;$comment")
         }
         vitalsReadings.forEach { reading ->
             val date = dateFormatter.format(Date(reading.timestampMillis))
-            val note = CryptoVault.decrypt(reading.encryptedNote).replace(";", ",")
+            val note = escapeCsvField(CryptoVault.readableText(reading.encryptedNote, "[не удалось расшифровать]"))
             val pressure = if (reading.systolicBp > 0 && reading.diastolicBp > 0) "${reading.systolicBp}/${reading.diastolicBp}" else "не записано"
             val hrv = if (reading.hrvRmssdMs > 0) "${reading.hrvRmssdMs} мс" else "не записано"
-            output.appendLine("ЗАМЕР;$date;${reading.sourceDevice};ЧСС ${reading.heartRateBpm};АД $pressure;$hrv;;$note")
+            output.appendLine("ЗАМЕР;$date;${escapeCsvField(reading.sourceDevice)};${if (reading.heartRateBpm > 0) "ЧСС ${reading.heartRateBpm}" else "ЧСС не записано"};АД $pressure;$hrv;;$note")
         }
         return output.toString()
     }

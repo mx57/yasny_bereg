@@ -395,10 +395,12 @@ class SobrietyViewModel(
         symptomsPlain: String,
         commentPlain: String,
         photoUriString: String?,
-        tookSupplements: Boolean
+        tookSupplements: Boolean,
+        /** Вызывается с true только после фактического сохранения; форма очищается лишь тогда. */
+        onSaved: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            try {
+            val result = runCatching {
                 val internalPhotoUri = photoUriString?.let { Uri.parse(it) }?.let { copyPhotoToInternalVault(it) }
                 val entry = WellnessDiaryEntity(
                     timestampMillis = System.currentTimeMillis(),
@@ -416,42 +418,58 @@ class SobrietyViewModel(
                 val updatedProf = _profile.value.copy(currentEmotion = emotion)
                 _profile.value = updatedProf
                 saveProfileToPrefs(updatedProf)
-
-                _statusToast.value = "Запись сохранена в офлайн-дневник. Оценка тяги — ваша заметка, не медицинский диагноз."
-                refreshRelapseAnalytics()
-            } catch (e: CryptoVault.EncryptionUnavailableException) {
-                // Fail closed: refuse to store unencrypted medical notes.
-                _statusToast.value = "Не удалось зашифровать запись на устройстве. Данные не сохранены — перезапустите приложение и повторите."
             }
+            result.fold(
+                onSuccess = {
+                    _statusToast.value = "Запись сохранена в офлайн-дневник. Оценка тяги — ваша заметка, не медицинский диагноз."
+                    onSaved(true)
+                    refreshRelapseAnalytics()
+                },
+                onFailure = { e ->
+                    // Общий перехват: шифрование, запись фото, сбои БД — без молчаливой потери данных
+                    // и без падения приложения (аудит, этап 0).
+                    _statusToast.value = if (e is CryptoVault.EncryptionUnavailableException) {
+                        "Не удалось зашифровать запись на устройстве. Данные не сохранены — перезапустите приложение и повторите."
+                    } else {
+                        "Не удалось сохранить запись дневника (${e.javaClass.simpleName}). Данные не потеряны — попробуйте ещё раз."
+                    }
+                    onSaved(false)
+                }
+            )
         }
     }
 
     fun deleteDiaryEntry(id: Long) {
         viewModelScope.launch {
-            dao.deleteDiaryEntry(id)
-            _statusToast.value = "Запись удалена из дневника"
+            runCatching { dao.deleteDiaryEntry(id) }
+                .fold(
+                    onSuccess = { _statusToast.value = "Запись удалена из дневника" },
+                    onFailure = { _statusToast.value = "Не удалось удалить запись (${it.javaClass.simpleName}). Попробуйте ещё раз." }
+                )
         }
     }
 
     fun addPhysiologicalReading(
-        heartRateBpm: Int,
-        systolicBp: Int,
-        diastolicBp: Int,
+        heartRateBpm: Int?,
+        systolicBp: Int?,
+        diastolicBp: Int?,
         sourceDevice: String,
         notePlain: String
     ) {
+        // Защита в глубину: UI валидирует до вызова, но ViewModel не доверяет входу
+        // и не подгоняет значения молча (аудит, этап 0).
+        validateManualVitals(heartRateBpm, systolicBp, diastolicBp)?.let { error ->
+            _statusToast.value = error
+            return
+        }
         viewModelScope.launch {
-            try {
-                val cleanBpm = if (heartRateBpm <= 0) 0 else heartRateBpm.coerceIn(40, 220)
-                // 0 means "not measured" and must stay 0 — the app never fabricates approximate values.
-                val cleanSys = if (systolicBp <= 0) 0 else systolicBp.coerceIn(70, 250)
-                val cleanDia = if (diastolicBp <= 0) 0 else diastolicBp.coerceIn(40, 150)
-
+            val inserted = runCatching {
                 val entity = PhysiologicalReadingEntity(
                     timestampMillis = System.currentTimeMillis(),
-                    heartRateBpm = cleanBpm,
-                    systolicBp = cleanSys,
-                    diastolicBp = cleanDia,
+                    // null/отсутствующее значение хранится как 0 = «не измерено»
+                    heartRateBpm = heartRateBpm ?: 0,
+                    systolicBp = systolicBp ?: 0,
+                    diastolicBp = diastolicBp ?: 0,
                     stressIndex = 0,
                     hrvRmssdMs = 0,
                     sourceDevice = sourceDevice,
@@ -459,11 +477,20 @@ class SobrietyViewModel(
                     encryptedNote = CryptoVault.encrypt(notePlain.trim())
                 )
                 dao.insertPhysiologicalReading(entity)
-                _statusToast.value = "Замер сохранён. Расчёт медицинского риска, HRV и стресса по нему не выполняется."
-                refreshRelapseAnalytics()
-            } catch (e: CryptoVault.EncryptionUnavailableException) {
-                _statusToast.value = "Не удалось зашифровать замер на устройстве. Данные не сохранены."
             }
+            inserted.fold(
+                onSuccess = {
+                    _statusToast.value = if (systolicBp != null) {
+                        "Замер сохранён. Расчёт медицинского риска, HRV и стресса по нему не выполняется."
+                    } else {
+                        "Замер сохранён (давление не измерялось). Расчёт риска и стресса по пульсу не выполняется."
+                    }
+                    refreshRelapseAnalytics()
+                },
+                onFailure = {
+                    _statusToast.value = "Не удалось сохранить замер (${it.javaClass.simpleName}). Данные не сохранены — попробуйте ещё раз."
+                }
+            )
         }
     }
 
@@ -550,22 +577,32 @@ class SobrietyViewModel(
     fun addCommunitySupportPost(authorName: String, authorAge: Int, categoryTag: String, text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
-            dao.insertCommunityPost(
-                CommunityPostEntity(
-                    authorName = authorName.ifBlank { _profile.value.userName },
-                    authorAge = authorAge.coerceIn(18, 105),
-                    soberDays = _profile.value.soberDays,
-                    categoryTag = categoryTag,
-                    messageText = text.trim(),
-                    supportCount = 1,
-                    isSupportedByMe = true
+            val inserted = runCatching {
+                dao.insertCommunityPost(
+                    CommunityPostEntity(
+                        authorName = authorName.ifBlank { _profile.value.userName },
+                        authorAge = authorAge.coerceIn(18, 105),
+                        soberDays = _profile.value.soberDays,
+                        categoryTag = categoryTag,
+                        messageText = text.trim(),
+                        // Честный старт: без фейковой поддержки от собственного имени
+                        supportCount = 0,
+                        isSupportedByMe = false
+                    )
                 )
+            }
+            inserted.fold(
+                onSuccess = {
+                    val nextComm = _profile.value.userCommunityActionsCount + 1
+                    val updatedProf = _profile.value.copy(userCommunityActionsCount = nextComm)
+                    _profile.value = updatedProf
+                    saveProfileToPrefs(updatedProf)
+                    _statusToast.value = "Запись добавлена в личную ленту и хранится только на этом устройстве."
+                },
+                onFailure = {
+                    _statusToast.value = "Не удалось сохранить запись в ленту (${it.javaClass.simpleName}). Попробуйте ещё раз."
+                }
             )
-            val nextComm = _profile.value.userCommunityActionsCount + 1
-            val updatedProf = _profile.value.copy(userCommunityActionsCount = nextComm)
-            _profile.value = updatedProf
-            saveProfileToPrefs(updatedProf)
-            _statusToast.value = "Ваше сообщение опубликовано в ленте поддержки (Достижение «Первое сообщение в сообществе» активно!)"
         }
     }
 
@@ -599,6 +636,33 @@ class SobrietyViewModel(
     }
 
     companion object {
+        /**
+         * Валидация ручного замера: единая для UI (мгновенная ошибка) и ViewModel.
+         * null = ошибок нет, иначе текст ошибки для пользователя.
+         * Частичные замеры разрешены: только пульс или только давление (тогда оба поля).
+         */
+        fun validateManualVitals(bpm: Int?, sys: Int?, dia: Int?): String? {
+            val hasPulse = bpm != null
+            val hasSys = sys != null
+            val hasDia = dia != null
+            if (!hasPulse && !hasSys && !hasDia) {
+                return "Введите хотя бы одно значение: пульс или оба значения давления."
+            }
+            if (hasSys != hasDia) {
+                return "Давление вводится парой: заполните и верхнее, и нижнее значение, либо оставьте оба пустыми."
+            }
+            if (hasPulse && bpm !in 40..220) {
+                return "Пульс $bpm вне правдоподобного диапазона 40–220 уд/мин. Проверьте значение — приложение не подгоняет числа."
+            }
+            if (hasSys && sys !in 70..250) {
+                return "Верхнее давление $sys вне диапазона 70–250 мм рт. ст. Проверьте значение."
+            }
+            if (hasDia && dia !in 40..150) {
+                return "Нижнее давление $dia вне диапазона 40–150 мм рт. ст. Проверьте значение."
+            }
+            return null
+        }
+
         fun provideFactory(context: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
