@@ -20,3 +20,15 @@ debug.keystore
 # Release signing keys must never be committed; CI generates or restores from secrets
 my-upload-key.jks
 *.jks
+
+# APK не хранится в git: канал распространения — GitHub Releases (workflow публикует туда)
+*.apk
+dist/
+
+# Артефакты AI Studio и служебные файлы не относятся к проекту
+.aistudio/
+metadata.json
+.env.example
+
+# Схемы Room (генерируются KSP, коммитятся для миграций)
+!app/schemas/

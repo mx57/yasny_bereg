@@ -77,8 +77,13 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
+      # Lint включён после стабилизации тестов (этап 0 аудита); отчёты всегда
+      # выгружаются в артефакты для диагностики без локального запуска.
+      - name: Run lint
+        run: ./gradlew lintDebug --stacktrace --no-daemon
+
       - name: Upload test reports
-        # Отчёты тестов выгружаются всегда — даже при падении, чтобы причина
+        # Отчёты тестов и линта выгружаются всегда — даже при падении, чтобы причина
         # была видна без локального запуска (рекомендация аудита 4.1).
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,6 +92,7 @@ jobs:
           path: |
             app/build/reports/tests/
             app/build/test-results/
+            app/build/reports/lint-results-debug.*
           if-no-files-found: warn
           retention-days: 14
 
