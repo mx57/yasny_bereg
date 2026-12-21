@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -372,6 +373,7 @@ class SobrietyViewModel(
         NotificationHelper.ensureChannelsCreated(appContext)
         NotificationHelper.restoreSavedSchedule(appContext)
         seedInitialDataIfNeeded()
+        cleanupOrphanPhotos()
         refreshRelapseAnalytics()
         startProfileTicker()
         celebrateMilestonesIfNeeded()
@@ -603,14 +605,70 @@ class SobrietyViewModel(
         return try {
             val photosDir = File(appContext.filesDir, "diary_photos").apply { mkdirs() }
             val destFile = File(photosDir, "diary_${System.currentTimeMillis()}.jpg")
-            appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+            // Ограничение размера (аудит, этап 3): большие снимки замедляют дневник
+            // и раздувают хранилище — уменьшаем до ≤1600 px по длинной стороне, JPEG 85.
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appContext.contentResolver.openInputStream(sourceUri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+            }
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 1600 / 2 && bounds.outHeight / (sample * 2) >= 1600 / 2 &&
+                maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600
+            ) {
+                sample *= 2
+            }
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = appContext.contentResolver.openInputStream(sourceUri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, opts)
+            }
+            if (bitmap != null) {
+                java.io.FileOutputStream(destFile).use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                }
+                bitmap.recycle()
+            } else {
+                // Не удалось декодировать — копируем как есть (лучше фото, чем ничего)
+                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
                 }
             }
             Uri.fromFile(destFile).toString()
         } catch (_: Exception) {
             sourceUri.toString()
+        }
+    }
+
+    /** Удаляет файл фото записи дневника (вызывается вместе с удалением записи). */
+    private fun deleteDiaryPhotoFile(photoUriString: String?) {
+        if (photoUriString.isNullOrBlank()) return
+        runCatching {
+            val uri = Uri.parse(photoUriString)
+            if (uri.scheme == "file") {
+                val f = File(uri.path ?: return)
+                // Удаляем только внутри собственного каталога фото — ничего чужого
+                if (f.parentFile == File(appContext.filesDir, "diary_photos")) f.delete()
+            }
+        }
+    }
+
+    /**
+     * Очистка осиротевших фото (аудит, этап 3): файлы без ссылки в дневнике
+     * удаляются после первой загрузки записей.
+     */
+    private fun cleanupOrphanPhotos() {
+        viewModelScope.launch {
+            runCatching {
+                val entries = dao.observeDiaryEntries().first()
+                val referenced = entries.mapNotNull { it.photoUriString }.toSet()
+                val photosDir = File(appContext.filesDir, "diary_photos")
+                if (photosDir.isDirectory) {
+                    photosDir.listFiles()?.forEach { file ->
+                        if (Uri.fromFile(file).toString() !in referenced) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -667,11 +725,14 @@ class SobrietyViewModel(
 
     fun deleteDiaryEntry(id: Long) {
         viewModelScope.launch {
-            runCatching { dao.deleteDiaryEntry(id) }
-                .fold(
-                    onSuccess = { _statusToast.value = "Запись удалена из дневника" },
-                    onFailure = { _statusToast.value = "Не удалось удалить запись (${it.javaClass.simpleName}). Попробуйте ещё раз." }
-                )
+            val photoUri = diaryEntries.value.firstOrNull { it.id == id }?.photoUriString
+            val result = runCatching { dao.deleteDiaryEntry(id) }
+            // Файл фото удаляется только после успешного удаления записи
+            if (result.isSuccess) deleteDiaryPhotoFile(photoUri)
+            result.fold(
+                onSuccess = { _statusToast.value = "Запись удалена из дневника" },
+                onFailure = { _statusToast.value = "Не удалось удалить запись (${it.javaClass.simpleName}). Попробуйте ещё раз." }
+            )
         }
     }
 

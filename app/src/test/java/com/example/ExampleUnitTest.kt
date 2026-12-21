@@ -149,8 +149,8 @@ class ExampleUnitTest {
     fun `crypto vault encrypts and decrypts medical diary notes`() {
         val original = "Пульс 68 уд/мин, сон крепкий, тяги к алкоголю нет"
         val encrypted = CryptoVault.encrypt(original)
-        // Payload несёт префикс версии ключевого формата (аудит, этап 0)
-        assertTrue(encrypted.startsWith("v1:"))
+        // Payload несёт префикс версии формата v2 (AAD-вариант, аудит этап 3)
+        assertTrue(encrypted.startsWith("v2:"))
         val decrypted = CryptoVault.decryptTyped(encrypted)
         assertTrue(decrypted is CryptoVault.VaultReadResult.Decrypted)
         assertEquals(original, (decrypted as CryptoVault.VaultReadResult.Decrypted).plainText)

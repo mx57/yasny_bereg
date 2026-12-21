@@ -38,6 +38,14 @@ object CryptoVault {
     private const val GCM_TAG_LENGTH = 128
     private const val IV_SEPARATOR = ":"
     private const val KEY_VERSION_PREFIX = "v1"
+    private const val KEY_VERSION_PREFIX_V2 = "v2"
+    /**
+     * Additional Authenticated Data для GCM (аудит, этап 3): шифротекст нельзя
+     * незаметно перенести в другое поле/таблицу — тег не сойдётся.
+     * v1-записи читаются без AAD ради обратной совместимости.
+     */
+    private val GCM_AAD = "yasny_bereg_medical_vault"
+        .toByteArray(StandardCharsets.UTF_8)
     private const val FALLBACK_KEY_FILE = ".vault_fallback_key"
 
     /** Thrown when data cannot be safely encrypted; callers must not store plaintext. */
@@ -147,15 +155,15 @@ object CryptoVault {
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+            cipher.updateAAD(GCM_AAD)
             val iv = cipher.iv
             val encryptedBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
             // VaultBase64: одинаковое представление с прежним android.util.Base64,
             // но работает и в чистой JVM, и на minSdk 24 (java.util.Base64 — API 26).
             val ivBase64 = VaultBase64.encode(iv)
             val dataBase64 = VaultBase64.encode(encryptedBytes)
-            // Префикс версии формата ключа: будущая смена алгоритма/ключа останется
-            // различимой при чтении старых записей (аудит, этап 0).
-            "$KEY_VERSION_PREFIX$IV_SEPARATOR$ivBase64$IV_SEPARATOR$dataBase64"
+            // Префикс версии формата: v2 — AAD, v1 — без AAD (легаси).
+            "$KEY_VERSION_PREFIX_V2$IV_SEPARATOR$ivBase64$IV_SEPARATOR$dataBase64"
         } catch (e: EncryptionUnavailableException) {
             throw e
         } catch (e: Exception) {
@@ -171,11 +179,13 @@ object CryptoVault {
     fun decryptTyped(cipherPayload: String): VaultReadResult {
         if (cipherPayload.isBlank()) return VaultReadResult.LegacyPlaintext("")
         val parts = cipherPayload.split(IV_SEPARATOR, limit = 3)
-        val (ivPart, dataPart) = when {
-            // Новый формат: «v1:iv:data»
-            parts.size == 3 && parts[0] == KEY_VERSION_PREFIX -> parts[1] to parts[2]
+        val (ivPart, dataPart, aad) = when {
+            // v2: «v2:iv:data» с AAD (текущий формат записи)
+            parts.size == 3 && parts[0] == KEY_VERSION_PREFIX_V2 -> Triple(parts[1], parts[2], GCM_AAD)
+            // v1: «v1:iv:data» без AAD (обратная совместимость)
+            parts.size == 3 && parts[0] == KEY_VERSION_PREFIX -> Triple(parts[1], parts[2], null)
             // Устаревший формат без версии: «iv:data»
-            parts.size == 2 && looksLikeBase64(parts[0]) -> parts[0] to parts[1]
+            parts.size == 2 && looksLikeBase64(parts[0]) -> Triple(parts[0], parts[1], null)
             // Строка вообще не похожа на шифротекст — историческая открытая запись
             else -> return VaultReadResult.LegacyPlaintext(cipherPayload)
         }
@@ -185,6 +195,7 @@ object CryptoVault {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val spec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), spec)
+            aad?.let { cipher.updateAAD(it) }
             val decrypted = cipher.doFinal(cipherBytes)
             VaultReadResult.Decrypted(String(decrypted, StandardCharsets.UTF_8))
         } catch (_: Exception) {
