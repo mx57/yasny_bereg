@@ -3,12 +3,11 @@ package com.example.security
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
-import android.util.Log
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -30,13 +29,21 @@ import javax.crypto.spec.SecretKeySpec
  *    hard-coded constant key that shipped in the APK.
  */
 object CryptoVault {
-    private const val TAG = "CryptoVault"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "yasny_bereg_medical_master_key_v1"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_LENGTH = 128
     private const val IV_SEPARATOR = ":"
     private const val FALLBACK_KEY_FILE = ".vault_fallback_key"
+
+    /**
+     * Diagnostics without android.util.Log: JVM unit tests have no Android
+     * framework, where android.util.Log throws "not mocked" and breaks the
+     * fallback path (the red CI run 50697703686).
+     */
+    private fun logWarn(message: String, cause: Throwable? = null) {
+        println("CryptoVault: $message" + (cause?.let { " ($it)" } ?: ""))
+    }
 
     /** Thrown when data cannot be safely encrypted; callers must not store plaintext. */
     class EncryptionUnavailableException(cause: Throwable?) :
@@ -78,7 +85,7 @@ object CryptoVault {
         } catch (e: Exception) {
             // AndroidKeyStore missing/broken (JVM tests, rare OEM issues): use the
             // per-install random fallback key rather than a hard-coded constant.
-            Log.w(TAG, "AndroidKeyStore unavailable, using per-install fallback key", e)
+            logWarn("AndroidKeyStore unavailable, using per-install fallback key", e)
             getOrCreateFallbackKey()
         }
     }
@@ -119,8 +126,10 @@ object CryptoVault {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
             val iv = cipher.iv
             val encryptedBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
-            val ivBase64 = Base64.encodeToString(iv, Base64.NO_WRAP)
-            val dataBase64 = Base64.encodeToString(encryptedBytes, Base64.NO_WRAP)
+            // java.util.Base64 вместо android.util.Base64: одинаковое представление,
+            // но работает и в чистой JVM (юнит-тесты без Robolectric).
+            val ivBase64 = Base64.getEncoder().encodeToString(iv)
+            val dataBase64 = Base64.getEncoder().encodeToString(encryptedBytes)
             "$ivBase64$IV_SEPARATOR$dataBase64"
         } catch (e: EncryptionUnavailableException) {
             throw e
@@ -139,8 +148,8 @@ object CryptoVault {
         }
         return try {
             val parts = cipherPayload.split(IV_SEPARATOR, limit = 2)
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
+            val iv = Base64.getDecoder().decode(parts[0])
+            val cipherBytes = Base64.getDecoder().decode(parts[1])
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val spec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), spec)
