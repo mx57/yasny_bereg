@@ -221,6 +221,9 @@ class BleHeartRateManager(private val context: Context) {
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
+        // Разрешения BLUETOOTH_CONNECT проверяются в connectToDevice перед
+        // connectGatt; эти колбэки вызываются только после него.
+        @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             runCatching {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -247,6 +250,7 @@ class BleHeartRateManager(private val context: Context) {
             }
         }
 
+        @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             runCatching {
                 val service = gatt.getService(HEART_RATE_SERVICE_UUID)
@@ -277,6 +281,7 @@ class BleHeartRateManager(private val context: Context) {
         }
 
         @Deprecated("Deprecated in Java")
+        @SuppressLint("MissingPermission")
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
@@ -287,6 +292,7 @@ class BleHeartRateManager(private val context: Context) {
             }
         }
 
+        @SuppressLint("MissingPermission")
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,

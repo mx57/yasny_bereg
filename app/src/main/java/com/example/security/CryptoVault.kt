@@ -7,7 +7,6 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -150,10 +149,10 @@ object CryptoVault {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
             val iv = cipher.iv
             val encryptedBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
-            // java.util.Base64: то же представление, что давал android.util.Base64,
-            // но работает и в чистой JVM (юнит-тесты без Robolectric).
-            val ivBase64 = Base64.getEncoder().encodeToString(iv)
-            val dataBase64 = Base64.getEncoder().encodeToString(encryptedBytes)
+            // VaultBase64: одинаковое представление с прежним android.util.Base64,
+            // но работает и в чистой JVM, и на minSdk 24 (java.util.Base64 — API 26).
+            val ivBase64 = VaultBase64.encode(iv)
+            val dataBase64 = VaultBase64.encode(encryptedBytes)
             // Префикс версии формата ключа: будущая смена алгоритма/ключа останется
             // различимой при чтении старых записей (аудит, этап 0).
             "$KEY_VERSION_PREFIX$IV_SEPARATOR$ivBase64$IV_SEPARATOR$dataBase64"
@@ -181,8 +180,8 @@ object CryptoVault {
             else -> return VaultReadResult.LegacyPlaintext(cipherPayload)
         }
         return try {
-            val iv = Base64.getDecoder().decode(ivPart)
-            val cipherBytes = Base64.getDecoder().decode(dataPart)
+            val iv = VaultBase64.decode(ivPart)
+            val cipherBytes = VaultBase64.decode(dataPart)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val spec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), spec)
