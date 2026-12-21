@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,44 +26,30 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.LocalPharmacy
-import androidx.compose.material.icons.filled.PauseCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,20 +60,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.EducationAndAchievementsCatalog
 import com.example.data.EducationalFormat
-import com.example.data.EducationalMaterial
 import com.example.data.MethodsAndScienceCatalog
-import com.example.data.SupplementGuideItem
-import com.example.data.TherapyTechnique
 import com.example.ui.UserProfileState
 import kotlinx.coroutines.delay
 
@@ -99,14 +78,6 @@ private enum class MethodsSection(val labelRu: String) {
     TOUGH_DEMOTIVATION("Ситуации риска"),
     EDUCATION("Статьи"),
     SUPPLEMENTS("Добавки")
-}
-
-private enum class InteractiveTrainerTab(val labelRu: String) {
-    GROUNDING_54321("Заземление 5-4-3-2-1"),
-    SHICHKO_MYTHS("Разбор мифов"),
-    JACOBSON_PMR("Релаксация Джекобсона"),
-    BREATHING_478("Комфортное дыхание"),
-    NLP_SWISH("Фраза отказа")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -958,559 +929,6 @@ fun MethodsAndScienceScreen(
 
         item {
             Spacer(modifier = Modifier.height(24.dp))
-        }
-    }
-}
-
-@Composable
-private fun EducationalMaterialCard(
-    item: EducationalMaterial,
-    initiallyExpanded: Boolean,
-    isStudied: Boolean,
-    onToggleStudied: () -> Unit
-) {
-    var expanded by remember(item.id) { mutableStateOf(initiallyExpanded) }
-    var activeChapterIndex by remember { mutableIntStateOf(0) }
-    var isVideoPlaying by remember { mutableStateOf(false) }
-    val uriHandler = LocalUriHandler.current
-
-    LaunchedEffect(isVideoPlaying) {
-        while (isVideoPlaying && item.videoChapters.isNotEmpty()) {
-            delay(4000L)
-            activeChapterIndex = (activeChapterIndex + 1) % item.videoChapters.size
-        }
-    }
-
-    val formatIcon = when (item.format) {
-        EducationalFormat.ARTICLE -> Icons.AutoMirrored.Filled.Article
-        EducationalFormat.VIDEO -> Icons.Default.PlayCircle
-        EducationalFormat.INFOGRAPHIC -> Icons.Default.BarChart
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .clickable { expanded = !expanded }
-            .testTag("edu_card_${item.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = formatIcon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "${item.format.labelRu} • ${item.topic.titleRu}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-                Text(
-                    text = item.durationOrReadTime,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleLarge
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = item.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
-                    if (item.format == EducationalFormat.VIDEO && item.videoChapters.isNotEmpty()) {
-                        val currentChapter = item.videoChapters[activeChapterIndex]
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "🎬 Оффлайн видео-слайд (${currentChapter.timeCode})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Button(
-                                        onClick = { isVideoPlaying = !isVideoPlaying },
-                                        modifier = Modifier.testTag("play_video_${item.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isVideoPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
-                                            contentDescription = null
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (isVideoPlaying) "Пауза" else "Смотреть")
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = currentChapter.chapterTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = currentChapter.slideSummary,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item.videoChapters.forEachIndexed { idx, _ ->
-                                        FilterChip(
-                                            selected = activeChapterIndex == idx,
-                                            onClick = { activeChapterIndex = idx },
-                                            label = { Text("Эпизод ${idx + 1}") }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    if (item.infographicMetrics.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = "📊 Наглядная инфографика по данным исследований:",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                item.infographicMetrics.forEach { metric ->
-                                    Column(modifier = Modifier.padding(vertical = 5.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = metric.label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = metric.valueText,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        LinearProgressIndicator(
-                                            progress = { metric.fraction },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(10.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = metric.commentary,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    item.bodyParagraphs.forEach { paragraph ->
-                        Text(
-                            text = paragraph,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Коротко:",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    item.keyScientificFacts.forEach { fact ->
-                        Text(
-                            text = "• $fact",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-
-                    if (item.sources.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Источники и дополнительное чтение:", style = MaterialTheme.typography.labelLarge)
-                        item.sources.forEach { source ->
-                            TextButton(
-                                onClick = { runCatching { uriHandler.openUri(source.url) } },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(source.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onToggleStudied,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("mark_studied_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (isStudied) Icons.Default.CheckCircle else Icons.Default.School,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isStudied) "Изучено ✓ (Засчитано в достижения)" else "Отметить изученным (+1 к награде)")
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "Свернуть материал" else "Открыть материал полностью")
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TherapyTechniqueCard(
-    tech: TherapyTechnique,
-    initiallyExpanded: Boolean,
-    speaker: com.example.audio.PracticeSpeaker,
-    onMarkCompleted: () -> Unit
-) {
-    var expanded by remember(tech.id) { mutableStateOf(initiallyExpanded) }
-    var isSpeaking by remember(tech.id) { mutableStateOf(false) }
-    val containerColor = if (tech.isToughDemotivation) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val contentColor = if (tech.isToughDemotivation) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .clickable { expanded = !expanded }
-            .testTag("technique_card_${tech.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (tech.isToughDemotivation) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-        )
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = if (tech.isToughDemotivation) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (tech.isToughDemotivation) Icons.Default.Warning else Icons.Default.Psychology,
-                            contentDescription = null,
-                            tint = if (tech.isToughDemotivation) MaterialTheme.colorScheme.onError
-                            else MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tech.categoryTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (tech.isToughDemotivation) MaterialTheme.colorScheme.onError
-                            else MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-                Text(
-                    text = "${tech.durationMinutes} мин",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = tech.title,
-                style = MaterialTheme.typography.titleLarge,
-                color = contentColor
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = tech.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = contentColor,
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
-                    tech.stepByStepGuide.forEachIndexed { idx, step ->
-                        Text(
-                            text = "${idx + 1}. $step",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = contentColor,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = contentColor.copy(alpha = 0.25f))
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Ограничение метода: ${tech.scientificBasis}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = contentColor.copy(alpha = 0.88f)
-                    )
-                    if (!tech.isToughDemotivation) {
-                        if (speaker.hasEngine) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    if (isSpeaking) {
-                                        speaker.stop()
-                                        isSpeaking = false
-                                    } else {
-                                        val steps = tech.stepByStepGuide
-                                            .mapIndexed { i, s -> "Шаг ${i + 1}. $s." }
-                                            .joinToString(" ")
-                                        speaker.speak("${tech.title}. ${tech.summary}. $steps")
-                                        isSpeaking = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("listen_practice_${tech.id}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isSpeaking) "Остановить озвучку" else "Слушать практику (офлайн)")
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = {
-                                speaker.stop()
-                                isSpeaking = false
-                                onMarkCompleted()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("complete_practice_${tech.id}")
-                        ) {
-                            Text("Выполнил практику (+1 к достижению)")
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(
-                        text = if (expanded) "Свернуть шаги" else "Пошаговая инструкция (${tech.stepByStepGuide.size} шагов)",
-                        color = if (tech.isToughDemotivation) contentColor else MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = if (tech.isToughDemotivation) contentColor else MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SupplementCard(
-    item: SupplementGuideItem,
-    initiallyExpanded: Boolean,
-    isChecked: Boolean,
-    onToggle: () -> Unit
-) {
-    var expanded by remember(item.id) { mutableStateOf(initiallyExpanded) }
-    val uriHandler = LocalUriHandler.current
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .clickable { expanded = !expanded }
-            .testTag("supplement_card_${item.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onToggle,
-                    modifier = Modifier.testTag("supplement_check_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = if (isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = "Включить в список для врача",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = item.primaryBenefit,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = "Подробнее"
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
-                    Text(
-                        text = "Применение: ${item.dosageAndForm}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Что известно: ${item.mechanismOfAction}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Когда обсудить: ${item.timingAdvice}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "⚕️ Важно: ${item.cautionNote}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Доказательства: ${item.evidenceStrength}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (item.sources.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        item.sources.forEach { source ->
-                            TextButton(
-                                onClick = { runCatching { uriHandler.openUri(source.url) } },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(source.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
