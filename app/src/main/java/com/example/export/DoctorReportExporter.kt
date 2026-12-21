@@ -136,6 +136,45 @@ object DoctorReportExporter {
         """.trimIndent()
     }
 
+    /**
+     * Печать плана безопасности: 6 блоков, заполненных пользователем.
+     * Формируется локально; печать/PDF — через printOrSavePdfReport.
+     */
+    fun buildSafetyPlanHtml(
+        patientNameOrAlias: String,
+        blocksInOrder: List<Pair<String, String>>
+    ): String {
+        val sections = blocksInOrder.joinToString("\n") { (title, text) ->
+            val body = if (text.isBlank()) "— не заполнено —" else escapeHtml(text.replace("\n", "<br>"))
+            """
+            <h2>${escapeHtml(title)}</h2>
+            <p>$body</p>
+            """.trimIndent()
+        }
+        return """
+        <!DOCTYPE html>
+        <html lang="ru">
+        <head>
+            <meta charset="UTF-8">
+            <title>План безопасности — Ясный Берег</title>
+            <style>
+                body { font-family: sans-serif; color: #1C241E; margin: 24px; line-height: 1.5; }
+                h1 { color: #1B5E3A; border-bottom: 2px solid #1B5E3A; padding-bottom: 8px; }
+                h2 { color: #28586B; margin-top: 20px; margin-bottom: 4px; font-size: 16px; }
+                .footer { margin-top: 32px; font-size: 12px; color: #4A554D; }
+            </style>
+        </head>
+        <body>
+            <h1>Мой план безопасности</h1>
+            <p><strong>Профиль / псевдоним:</strong> ${escapeHtml(patientNameOrAlias)}</p>
+            <p>Личная памятка на трудный момент. Заполнена в приложении «Ясный Берег» и не является медицинским заключением.</p>
+            $sections
+            <div class="footer">Сформировано локально по запросу пользователя. Держите план под рукой: распечатайте или сохраните в недоступном для алкоголя месте.</div>
+        </body>
+        </html>
+        """.trimIndent()
+    }
+
     fun buildDoctorCsvReport(
         diaryEntries: List<WellnessDiaryEntity>,
         vitalsReadings: List<PhysiologicalReadingEntity>

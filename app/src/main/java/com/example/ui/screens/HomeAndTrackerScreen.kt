@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Psychology
@@ -41,12 +42,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,7 +78,10 @@ import com.example.data.RelapseRiskReport
 import com.example.data.local.EmotionalState
 import com.example.data.local.TherapyToneMode
 import com.example.ui.AppTab
+import com.example.ui.StreakRecord
 import com.example.ui.UserProfileState
+import com.example.ui.screens.SosActionsCard
+import com.example.ui.screens.TrustedContact
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
@@ -87,15 +93,27 @@ fun HomeAndTrackerScreen(
     adaptedMotivation: AdaptedMotivationBundle,
     relapseReport: RelapseRiskReport?,
     isAnalyzingRisk: Boolean,
+    trustedContacts: List<TrustedContact>,
+    streakHistory: List<StreakRecord>,
+    bestStreakDays: Int,
+    appLockEnabled: Boolean,
     onSelectEmotion: (EmotionalState) -> Unit,
     onSelectToneMode: (TherapyToneMode) -> Unit,
     onUpdateTrackerParams: (Int, Int, Int) -> Unit,
     onOpenEmergencyHelp: () -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onSendInstantMotivationNotification: () -> Unit,
-    onRunDeepAnalysis: (String) -> Unit
+    onRunDeepAnalysis: (String) -> Unit,
+    onAddTrustedContact: (TrustedContact) -> Unit,
+    onRemoveTrustedContact: (TrustedContact) -> Unit,
+    onRegisterRelapse: (Long) -> Unit,
+    onOpenSafetyPlan: () -> Unit,
+    onToggleAppLock: (Boolean) -> Unit,
+    onBackupRequest: () -> Unit,
+    onRestoreRequest: () -> Unit
 ) {
     var showEditTrackerModal by remember { mutableStateOf(false) }
+    var showRelapseDialog by remember { mutableStateOf(false) }
     var customAnalysisQuestion by remember { mutableStateOf("") }
     var currentHour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
     LaunchedEffect(Unit) {
@@ -276,6 +294,46 @@ fun HomeAndTrackerScreen(
         }
 
         item {
+            // План безопасности и честный поток срыва без стыда и наказания
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSafetyPlan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .testTag("open_safety_plan_button")
+                ) {
+                    Icon(imageVector = Icons.Default.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("План безопасности", style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = { showRelapseDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .testTag("i_drank_button")
+                ) {
+                    Text("Я выпил — честно", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            if (streakHistory.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Завершённых серий: ${streakHistory.size} · Лучшая серия: ${
+                        maxOf(bestStreakDays, streakHistory.maxOf { it.days })
+                    } дн. · Срыв не отменяет пройденного пути",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("streak_history_summary")
+                )
+            }
+        }
+
+        item {
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth().testTag("daypart_support_card"),
                 colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -289,6 +347,15 @@ fun HomeAndTrackerScreen(
                     }
                 }
             }
+        }
+
+        // SOS: звонок 112, доверенные контакты, таймер «переждать волну»
+        item {
+            SosActionsCard(
+                trustedContacts = trustedContacts,
+                onAddTrustedContact = onAddTrustedContact,
+                onRemoveTrustedContact = onRemoveTrustedContact
+            )
         }
 
         // Quick access to support; this is not emergency monitoring.
@@ -912,6 +979,56 @@ fun HomeAndTrackerScreen(
         }
     }
 
+    if (showRelapseDialog) {
+        var relapseDaysAgo by remember { mutableStateOf(0) }
+        AlertDialog(
+            onDismissRequest = { showRelapseDialog = false },
+            title = { Text("Зафиксировать употребление?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Счётчик начнётся заново, но текущая серия сохранится в историю — " +
+                            "пройденные дни не исчезнут. Срыв — часть восстановления, а не провал характера."
+                    )
+                    Text("Когда был последний день употребления?", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = relapseDaysAgo == 0,
+                            onClick = { relapseDaysAgo = 0 },
+                            label = { Text("Сегодня") }
+                        )
+                        FilterChip(
+                            selected = relapseDaysAgo == 1,
+                            onClick = { relapseDaysAgo = 1 },
+                            label = { Text("Вчера") }
+                        )
+                        FilterChip(
+                            selected = relapseDaysAgo == 2,
+                            onClick = { relapseDaysAgo = 2 },
+                            label = { Text("Позавчера") }
+                        )
+                    }
+                    Text(
+                        "Если хочется поговорить об этом — откройте дневник самочувствия и запишите, что произошло: это помогает увидеть триггер.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRegisterRelapse(System.currentTimeMillis() - relapseDaysAgo * 86_400_000L)
+                        showRelapseDialog = false
+                    }
+                ) { Text("Начать серию заново") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRelapseDialog = false }) { Text("Отмена") }
+            }
+        )
+    }
+
     if (showEditTrackerModal) {
         var daysInput by remember { mutableStateOf(profile.soberDays.toString()) }
         var spendInput by remember { mutableStateOf(profile.dailySpendRub.toString()) }
@@ -941,6 +1058,42 @@ fun HomeAndTrackerScreen(
                         supportingText = { Text("Рюмка водки ≈ 20 мл, бокал вина ≈ 18 мл, бутылка пива ≈ 20 мл. Можно оставить пустым.") },
                         singleLine = true
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Замок приложения", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Спрашивать разблокировку экрана (биометрия или PIN) при входе",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = appLockEnabled,
+                            onCheckedChange = onToggleAppLock,
+                            modifier = Modifier.testTag("app_lock_switch")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = onBackupRequest,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("backup_request_button")
+                        ) { Text("Резервная копия", style = MaterialTheme.typography.labelLarge) }
+                        OutlinedButton(
+                            onClick = onRestoreRequest,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("restore_request_button")
+                        ) { Text("Восстановить", style = MaterialTheme.typography.labelLarge) }
+                    }
                 }
             },
             confirmButton = {

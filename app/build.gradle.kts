@@ -2,6 +2,7 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.androidx.room)
 }
 
 android {
@@ -66,9 +67,10 @@ android {
   }
 }
 
-// Схемы Room для миграций (exportSchema = true в @Database) — app/schemas/*.json
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
+// Схемы Room для миграций (exportSchema = true в @Database) — app/schemas/*.json.
+// Официальный плагин androidx.room: в KSP2 старый ksp { arg(...) } не работает.
+room {
+  schemaDirectory("$projectDir/schemas")
 }
 
 // Some unused dependencies are commented out below instead of being removed.
@@ -111,6 +113,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.androidx.biometric)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
@@ -121,6 +124,7 @@ dependencies {
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
+  testImplementation(libs.org.json)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   androidTestImplementation(platform(libs.androidx.compose.bom))

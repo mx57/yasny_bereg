@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.backup.BackupManager
+import com.example.backup.BackupPayload
+import com.example.backup.BackupResult
 import com.example.data.AdaptedMotivationBundle
 import com.example.data.AdaptiveMotivationEngine
 import com.example.data.OfflineSampleRelapseAnalysisRepository
@@ -19,9 +22,12 @@ import com.example.data.local.SobrietyDatabase
 import com.example.data.local.TherapyToneMode
 import com.example.data.local.WellnessDiaryEntity
 import com.example.notifications.NotificationHelper
+import com.example.safety.SafetyPlanData
+import com.example.safety.SafetyPlanRepository
 import com.example.security.CryptoVault
 import com.example.sensors.BleHeartRateManager
 import com.example.sensors.WearableTelemetryState
+import com.example.ui.screens.TrustedContact
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +38,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Calendar
@@ -77,6 +85,12 @@ data class UserProfileState(
         get() = (totalSoberHours * dailyPureEthanolMl) / 24
 }
 
+data class StreakRecord(
+    val startMillis: Long,
+    val endMillis: Long,
+    val days: Int
+)
+
 class SobrietyViewModel(
     private val appContext: Context,
     private val dao: SobrietyDao,
@@ -85,6 +99,7 @@ class SobrietyViewModel(
 
     private val prefs = appContext.getSharedPreferences("yasny_bereg_prefs", Context.MODE_PRIVATE)
     val bleManager = BleHeartRateManager(appContext)
+    private val safetyPlanRepository = SafetyPlanRepository(appContext)
 
     private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -100,6 +115,177 @@ class SobrietyViewModel(
 
     private val _profile = MutableStateFlow(loadProfileFromPrefs())
     val profile: StateFlow<UserProfileState> = _profile.asStateFlow()
+
+    /** Доверенные контакты SOS-карточки: хранятся локально, без сети. */
+    private val _trustedContacts = MutableStateFlow(loadTrustedContacts())
+    val trustedContacts: StateFlow<List<TrustedContact>> = _trustedContacts.asStateFlow()
+
+    /** План безопасности: 6 блоков, зашифрованы в приватных prefs. */
+    private val _safetyPlan = MutableStateFlow(safetyPlanRepository.load())
+    val safetyPlan: StateFlow<SafetyPlanData> = _safetyPlan.asStateFlow()
+
+    /** История завершённых серий трезвости (сброс счётчика не стирает прошлое). */
+    private val _streakHistory = MutableStateFlow(loadStreakHistory())
+    val streakHistory: StateFlow<List<StreakRecord>> = _streakHistory.asStateFlow()
+
+    val bestStreakDays: Int
+        get() = _streakHistory.value.maxOfOrNull { it.days } ?: 0
+
+    /** Замок приложения (биометрия/PIN устройства), выключен по умолчанию. */
+    private val _appLockEnabled = MutableStateFlow(prefs.getBoolean("app_lock_enabled", false))
+    val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
+
+    /** Первый запуск: пока false — показываем онбординг. */
+    val onboardingCompleted: Boolean get() = prefs.getBoolean("onboarding_completed", false)
+
+    private fun loadTrustedContacts(): List<TrustedContact> {
+        val raw = prefs.getString("trusted_contacts_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val name = obj.optString("name")
+                val phone = obj.optString("phone")
+                if (name.isBlank() || phone.isBlank()) null else TrustedContact(name, phone)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveTrustedContacts(list: List<TrustedContact>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("phone", it.phone)) }
+        prefs.edit().putString("trusted_contacts_json", arr.toString()).apply()
+    }
+
+    fun addTrustedContact(contact: TrustedContact) {
+        val current = _trustedContacts.value
+        if (current.any { it.phone == contact.phone }) {
+            _statusToast.value = "Такой контакт уже добавлен"
+            return
+        }
+        val next = current + contact
+        _trustedContacts.value = next
+        saveTrustedContacts(next)
+    }
+
+    fun removeTrustedContact(contact: TrustedContact) {
+        val next = _trustedContacts.value.filterNot { it.phone == contact.phone }
+        _trustedContacts.value = next
+        saveTrustedContacts(next)
+    }
+
+    fun saveSafetyPlan(plan: SafetyPlanData): Boolean {
+        val ok = safetyPlanRepository.save(plan)
+        if (ok) {
+            _safetyPlan.value = plan
+            _statusToast.value = "План безопасности сохранён и зашифрован на устройстве"
+        } else {
+            _statusToast.value = "Не удалось зашифровать план — он не сохранён. Перезапустите приложение и попробуйте снова."
+        }
+        return ok
+    }
+
+    private fun loadStreakHistory(): List<StreakRecord> {
+        val raw = prefs.getString("streak_history_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                StreakRecord(
+                    startMillis = obj.optLong("start"),
+                    endMillis = obj.optLong("end"),
+                    days = obj.optInt("days")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Поток срыва: зафиксировать употребление. Прошлая серия не стирается —
+     * сохраняется в историю, счётчик начинается заново с выбранного момента.
+     */
+    fun registerRelapse(lastDrinkMillis: Long) {
+        val current = _profile.value
+        val start = current.sobrietyStartMillis
+        val end = System.currentTimeMillis()
+        val days = ((end - start).coerceAtLeast(0L) / 86_400_000L).toInt()
+        val record = StreakRecord(start, end, days)
+        val history = _streakHistory.value + record
+        _streakHistory.value = history
+        prefs.edit().putString("streak_history_json", JSONArray().apply {
+            history.forEach {
+                put(JSONObject().put("start", it.startMillis).put("end", it.endMillis).put("days", it.days))
+            }
+        }.toString()).apply()
+        _profile.value = current.copy(sobrietyStartMillis = lastDrinkMillis)
+        saveProfileToPrefs(_profile.value)
+        _statusToast.value = if (days > 0) {
+            "Серия $days дн. сохранена в историю. Счётчик запущен заново — срыв не отменяет пройденного пути."
+        } else {
+            "Счётчик запущен заново. Прошлый путь не отменён — он в истории серий."
+        }
+    }
+
+    /** Онбординг: дата последнего употребления + приватность. */
+    fun completeOnboarding(lastDrinkMillis: Long) {
+        prefs.edit().putBoolean("onboarding_completed", true).apply()
+        val updated = _profile.value.copy(sobrietyStartMillis = lastDrinkMillis)
+        _profile.value = updated
+        saveProfileToPrefs(updated)
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("app_lock_enabled", enabled).apply()
+        _appLockEnabled.value = enabled
+        _statusToast.value = if (enabled) {
+            "Замок включён: приложение будет просить разблокировку устройства"
+        } else {
+            "Замок приложения выключен"
+        }
+    }
+
+    fun buildBackupContent(passphrase: String): BackupResult {
+        val payload = BackupPayload(
+            formatVersion = BackupManager.FORMAT_VERSION,
+            createdAtMillis = System.currentTimeMillis(),
+            profile = _profile.value,
+            diaryEntries = diaryEntries.value,
+            vitalsReadings = vitalsReadings.value,
+            bookmarks = bookmarks.value,
+            communityPosts = communityPosts.value
+        )
+        return BackupManager.createBackupContent(passphrase, payload)
+    }
+
+    /**
+     * Восстановление: профиль заменяется, записи дневника/замеров/ленты/закладок
+     * добавляются к текущим (дубликаты по id исключаются простым порядковым id —
+     * вставляем с авто-генерацией, чтобы не затереть существующие).
+     */
+    fun restoreFromBackup(content: String, passphrase: String) {
+        viewModelScope.launch {
+            when (val restored = BackupManager.restoreBackupContent(content, passphrase)) {
+                is BackupResult.Error -> _statusToast.value = restored.message
+                is BackupResult.Success -> {
+                    val ok = runCatching {
+                        val payload = restored.payload
+                        payload.diaryEntries.forEach { dao.insertDiaryEntry(it.copy(id = 0)) }
+                        payload.vitalsReadings.forEach { dao.insertPhysiologicalReading(it.copy(id = 0)) }
+                        payload.bookmarks.forEach { dao.addBookmark(it) }
+                        payload.communityPosts.forEach { dao.insertCommunityPost(it.copy(id = 0)) }
+                        prefs.edit().putBoolean("onboarding_completed", true).apply()
+                        _profile.value = payload.profile
+                        saveProfileToPrefs(payload.profile)
+                    }
+                    _statusToast.value = if (ok.isSuccess) {
+                        "Резервная копия восстановлена: дневник, замеры и лента добавлены"
+                    } else {
+                        "Копия расшифрована, но при записи в базу произошла ошибка — попробуйте снова"
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Time-derived counters (soberDays / remainingHoursToday / moneySavedRub) are
