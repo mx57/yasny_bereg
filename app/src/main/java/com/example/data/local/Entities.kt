@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class EmotionalState(
@@ -40,7 +41,10 @@ enum class TherapyToneMode(
     )
 }
 
-@Entity(tableName = "wellness_diary_entries")
+@Entity(
+    tableName = "wellness_diary_entries",
+    indices = [Index("timestampMillis")]
+)
 data class WellnessDiaryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMillis: Long = System.currentTimeMillis(),
@@ -53,13 +57,17 @@ data class WellnessDiaryEntity(
     val tookSupplements: Boolean = false
 )
 
-@Entity(tableName = "physiological_readings")
+@Entity(
+    tableName = "physiological_readings",
+    indices = [Index("timestampMillis")]
+)
 data class PhysiologicalReadingEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMillis: Long = System.currentTimeMillis(),
     val heartRateBpm: Int,
-    val systolicBp: Int = 120,
-    val diastolicBp: Int = 80,
+    // 0 = «не измерено»: приложение не подставляет норму 120/80 молча (аудит, этап 0).
+    val systolicBp: Int = 0,
+    val diastolicBp: Int = 0,
     val stressIndex: Int, // 0..100
     val hrvRmssdMs: Int, // Heart rate variability estimate in ms
     val sourceDevice: String, // e.g., "BLE Пульсометр Polar H10" or "Ручной замер"
@@ -73,7 +81,10 @@ data class MotivationalBookmarkEntity(
     val bookmarkedAtMillis: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "community_support_posts")
+@Entity(
+    tableName = "community_support_posts",
+    indices = [Index("timestampMillis")]
+)
 data class CommunityPostEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val authorName: String,
