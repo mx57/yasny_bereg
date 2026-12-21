@@ -77,6 +77,19 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
+      - name: Upload test reports
+        # Отчёты тестов выгружаются всегда — даже при падении, чтобы причина
+        # была видна без локального запуска (рекомендация аудита 4.1).
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Collect APKs
         run: |
           mkdir -p dist
