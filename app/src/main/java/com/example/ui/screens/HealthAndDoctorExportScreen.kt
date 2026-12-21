@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -54,7 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.MethodsAndScienceCatalog
 import com.example.data.local.PhysiologicalReadingEntity
-import com.example. data.local.WellnessDiaryEntity
+import com.example.data.local.WellnessDiaryEntity
 import com.example.export.DoctorReportExporter
 import com.example.security.CryptoVault
 import com.example.sensors.WearableTelemetryState
@@ -78,6 +79,13 @@ fun HealthAndDoctorExportScreen(
     onBackToHome: () -> Unit
 ) {
     BackHandler(onBack = onBackToHome)
+
+    // Сканирование не должно переживать экран здоровья: останавливаем его
+    // при уходе с экрана, даже если пользователь забыл нажать «Стоп» (аудит 4.3).
+    DisposableEffect(Unit) {
+        onDispose { onStopBleScan() }
+    }
+
     val context = LocalContext.current
 
     // Manual Vitals Input State

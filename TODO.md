@@ -10,10 +10,10 @@
 - [x] CI: фильтр веток в workflow уже корректен (`branches: [main]`, `pull_request`, `workflow_dispatch` есть) — пункт аудита 4.1 об опечатке устарел, проверено по коду
 - [ ] CI: добавить `lintDebug` в пайплайн после стабилизации тестов
 - [ ] CI: включить branch protection / required status checks (настройка на стороне GitHub, из кода недоступна)
-- [ ] BLE: переопределить новый `onCharacteristicChanged(gatt, characteristic, value)` — на Android 13+ пульс может не обновляться
-- [ ] BLE: использовать `writeDescriptor(descriptor, value)` на API 33+ вместо устаревшего `descriptor.value`
-- [ ] BLE: таймаут сканирования 30 секунд (сейчас `SCAN_MODE_LOW_LATENCY` без остановки)
-- [ ] BLE: закрывать GATT (`close()`) при отключении устройства; `onCleared()` со `stopScan()` и `disconnect()`; останавливать сканирование при уходе с экрана здоровья
+- [x] BLE: переопределить новый `onCharacteristicChanged(gatt, characteristic, value)` — на Android 13+ пульс может не обновляться
+- [x] BLE: использовать `writeDescriptor(descriptor, value)` на API 33+ вместо устаревшего `descriptor.value`
+- [x] BLE: таймаут сканирования 30 секунд (сейчас `SCAN_MODE_LOW_LATENCY` без остановки)
+- [x] BLE: закрывать GATT (`close()`) при отключении устройства; `onCleared()` со `stopScan()` и `disconnect()`; останавливать сканирование при уходе с экрана здоровья
 - [ ] Room: `exportSchema = true`, версия 2, `Migration(1, 2)`, убрать `fallbackToDestructiveMigration` (сейчас изменение схемы сотрёт дневник)
 - [ ] Room: индексы по `timestampMillis` (дневник, замеры, лента)
 - [ ] Здоровье: убрать «Индекс стресса: 0%», переименовать журнал в «Журнал замеров пульса и давления», «АД: не измерено» вместо «0/0»

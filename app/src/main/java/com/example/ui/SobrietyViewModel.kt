@@ -590,6 +590,14 @@ class SobrietyViewModel(
         }
     }
 
+    override fun onCleared() {
+        // BLE-ресурсы должны освобождаться вместе с ViewModel, иначе сканирование
+        // и GATT-соединение переживают экран и жгут батарею (аудит 4.3).
+        bleManager.stopScan()
+        bleManager.disconnect()
+        super.onCleared()
+    }
+
     companion object {
         fun provideFactory(context: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

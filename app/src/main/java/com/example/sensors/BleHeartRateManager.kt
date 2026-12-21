@@ -15,6 +15,8 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +57,26 @@ class BleHeartRateManager(private val context: Context) {
     private var activeGatt: BluetoothGatt? = null
     private val recentRrIntervalsMs = ArrayDeque<Int>(32)
 
+    /** Главный поток: BLE-callback-и приходят там же, гонок на stopScan не возникает. */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Таймаут сканирования: SCAN_MODE_LOW_LATENCY без остановки жжёт батарею.
+     * Через 30 секунд поиск останавливается автоматически (аудит 4.3).
+     */
+    private val scanTimeoutRunnable = Runnable {
+        if (_state.value.isScanning) {
+            stopScan()
+            _state.value = _state.value.copy(
+                statusMessage = if (_state.value.discoveredDevices.isEmpty()) {
+                    "Поиск остановлен автоматически через 30 секунд: устройства с профилем пульса не найдены. Используйте секундомер пульса или ручной ввод."
+                } else {
+                    "Поиск остановлен автоматически через 30 секунд. Выберите найденное устройство из списка."
+                }
+            )
+        }
+    }
+
     companion object {
         val HEART_RATE_SERVICE_UUID: UUID =
             UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
@@ -62,6 +84,9 @@ class BleHeartRateManager(private val context: Context) {
             UUID.fromString("00002a37-0000-1000-8000-00805f9b34fb")
         val CLIENT_CHARACTERISTIC_CONFIG_UUID: UUID =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+        /** Сканирование в LOW_LATENCY больше 30 секунд не нужно и жжёт батарею. */
+        private const val SCAN_TIMEOUT_MS = 30_000L
 
         fun calculateRmssdFromRrIntervals(rrIntervals: List<Int>): Int {
             if (rrIntervals.size < 3) return 0
@@ -144,6 +169,7 @@ class BleHeartRateManager(private val context: Context) {
                 statusMessage = "Поиск носимых пульсометров и фитнес-браслетов (профиль Heart Rate 0x180D)..."
             )
             scanner.startScan(listOf(filter), settings, scanCallback)
+            mainHandler.postDelayed(scanTimeoutRunnable, SCAN_TIMEOUT_MS)
         } catch (e: Exception) {
             _state.value = _state.value.copy(
                 isScanning = false,
@@ -154,6 +180,7 @@ class BleHeartRateManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
+        mainHandler.removeCallbacks(scanTimeoutRunnable)
         try {
             bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
         } catch (_: Exception) {
@@ -210,6 +237,12 @@ class BleHeartRateManager(private val context: Context) {
                         connectedDeviceName = null,
                         statusMessage = "Носимое устройство отключено."
                     )
+                    // Освобождаем GATT-ресурсы сразу: незакрытое соединение
+                    // остаётся висеть в системе (аудит 4.3).
+                    gatt.close()
+                    if (activeGatt === gatt) {
+                        activeGatt = null
+                    }
                 }
             }
         }
@@ -222,8 +255,18 @@ class BleHeartRateManager(private val context: Context) {
                     gatt.setCharacteristicNotification(characteristic, true)
                     val descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
                     if (descriptor != null) {
-                        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                        gatt.writeDescriptor(descriptor)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            // API 33+: перегрузка с явным значением; старый сеттер устарел.
+                            gatt.writeDescriptor(
+                                descriptor,
+                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            @Suppress("DEPRECATION")
+                            gatt.writeDescriptor(descriptor)
+                        }
                     }
                 } else {
                     _state.value = _state.value.copy(
@@ -238,8 +281,21 @@ class BleHeartRateManager(private val context: Context) {
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            // Android 12 и ниже: фреймворк вызывает устаревшую перегрузку.
             if (characteristic.uuid == HEART_RATE_MEASUREMENT_CHAR_UUID) {
                 parseHeartRateMeasurement(characteristic.value)
+            }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            // API 33+ (Android 13+): фреймворк вызывает эту перегрузку.
+            // Без неё уведомления о пульсе могут не приходить на новых устройствах.
+            if (characteristic.uuid == HEART_RATE_MEASUREMENT_CHAR_UUID) {
+                parseHeartRateMeasurement(value)
             }
         }
     }
